@@ -33,7 +33,8 @@ export const createOnboardingPreferencesController = async (
     await newPreference.save();
     res.status(201).json(newPreference);
   } catch (err) {
-    res.status(500).json(err);
+    console.error("Failed to create onboarding item:", err);
+    res.status(500).json({ message: "Failed to create onboarding item" });
   }
 };
 
