@@ -1,6 +1,6 @@
 # Royal Renting Server
 
-An Express and TypeScript API for managing Royal Renting preferences. The current API supports adding onboarding items to a MongoDB preferences document and deleting an individual onboarding item by its subdocument ID.
+An Express and TypeScript API for managing Royal Renting preferences. The API supports adding and retrieving onboarding items, and deleting an individual item by its subdocument ID.
 
 ## Requirements
 
@@ -38,6 +38,13 @@ npm run start
 The API is mounted at `/api`. The root path (`/`) responds with `Hello, World!`.
 
 ## API
+
+| Method | Endpoint | Description |
+| --- | --- | --- |
+| `GET` | `/` | Root greeting (`Hello, World!`) |
+| `POST` | `/api/preferences/onboarding` | Add an onboarding item |
+| `GET` | `/api/preferences/onboarding` | Retrieve the onboarding items |
+| `DELETE` | `/api/preferences/onboarding/:id` | Delete one onboarding item by its subdocument ID |
 
 ### Add an onboarding item
 
@@ -77,6 +84,14 @@ Example response body:
 ```
 
 The response status is `201 Created` when a preferences document is created and `200 OK` when an item is appended to an existing document.
+
+### Get onboarding items
+
+```http
+GET /api/preferences/onboarding
+```
+
+Returns the onboarding items array. If no preferences document exists, the API responds with `404 Not Found`.
 
 ### Delete an onboarding item
 
