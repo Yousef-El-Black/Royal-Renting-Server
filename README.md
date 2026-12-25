@@ -37,6 +37,16 @@ npm run start
 
 The API is mounted at `/api`. The root path (`/`) responds with `Hello, World!`.
 
+## Calling the API from a client
+
+The server enables Express CORS middleware with its default settings. Call the API directly using the server's reachable address, for example:
+
+```text
+http://localhost:3000/api/preferences/onboarding
+```
+
+When testing from a phone or emulator, replace `localhost` with an address that the device can reach. Do not route requests through a public CORS proxy such as `corsproxy.io`; it is not part of this project and may block requests independently of this API.
+
 ## API
 
 | Method | Endpoint | Description |

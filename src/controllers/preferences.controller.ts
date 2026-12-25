@@ -25,14 +25,13 @@ export const createOnboardingPreferencesController = async (
       ).push(onboardingItem);
       await existingPreference.save();
       return res.status(200).json(existingPreference);
-    } else {
-      const newPreference = new PreferencesModel({
-        onboarding: [onboardingItem],
-      });
-
-      await newPreference.save();
-      res.status(201).json(newPreference);
     }
+    const newPreference = new PreferencesModel({
+      onboarding: [onboardingItem],
+    });
+
+    await newPreference.save();
+    res.status(201).json(newPreference);
   } catch (err) {
     res.status(500).json(err);
   }
