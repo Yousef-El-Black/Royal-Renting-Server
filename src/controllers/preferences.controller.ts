@@ -38,6 +38,22 @@ export const createOnboardingPreferencesController = async (
   }
 };
 
+// Get Onboarding Preferences Controller
+export const getOnboardingPreferencesController = async (
+  req: Request,
+  res: Response,
+) => {
+  try {
+    const preferences = await PreferencesModel.findOne();
+    if (!preferences) {
+      return res.status(404).json({ message: "Preferences not found" });
+    }
+    res.status(200).json(preferences.onboarding);
+  } catch (err) {
+    res.status(500).json(err);
+  }
+};
+
 // Delete an Onboarding Preferences Controller
 export const deleteOnboardingPreferencesController = async (
   req: Request,
