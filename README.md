@@ -1,0 +1,103 @@
+# Royal Renting Server
+
+An Express and TypeScript API for managing Royal Renting preferences. The current API supports adding onboarding items to a MongoDB preferences document and deleting an individual onboarding item by its subdocument ID.
+
+## Requirements
+
+- Node.js and npm
+- MongoDB, running locally or available through a connection URI
+
+## Setup
+
+Install dependencies:
+
+```bash
+npm install
+```
+
+Set environment variables in a `.env` file or in your shell:
+
+| Variable | Description | Default |
+| --- | --- | --- |
+| `PORT` | HTTP port for the API | `3000` |
+| `DB_URI` | MongoDB connection URI | `mongodb://localhost:27017/myapp` |
+
+Start the development server:
+
+```bash
+npm run dev
+```
+
+Build and run the compiled server:
+
+```bash
+npm run build
+npm run start
+```
+
+The API is mounted at `/api`. The root path (`/`) responds with `Hello, World!`.
+
+## API
+
+### Add an onboarding item
+
+```http
+POST /api/preferences/onboarding
+Content-Type: application/json
+```
+
+Request body:
+
+```json
+{
+  "image": "https://example.com/onboarding.png",
+  "title": "Welcome",
+  "desc": "Welcome to Royal Renting"
+}
+```
+
+The server appends the item to the existing preferences document, or creates one if none exists. Each onboarding item receives a MongoDB subdocument `_id`; use that ID to delete the item later.
+
+Example response body:
+
+```json
+{
+  "_id": "PREFERENCE_DOCUMENT_ID",
+  "onboarding": [
+    {
+      "_id": "ONBOARDING_ITEM_ID",
+      "image": "https://example.com/onboarding.png",
+      "title": "Welcome",
+      "desc": "Welcome to Royal Renting"
+    }
+  ]
+}
+```
+
+The response status is `201 Created` when a preferences document is created and `200 OK` when an item is appended to an existing document.
+
+### Delete an onboarding item
+
+```http
+DELETE /api/preferences/onboarding/:id
+```
+
+Replace `:id` with the onboarding item's `_id` from the POST response (not the preferences document's `_id`). Only the matching array item is removed; the preferences document and other onboarding items are retained.
+
+Success response:
+
+```json
+{
+  "message": "Onboarding item deleted successfully"
+}
+```
+
+If no onboarding item has that ID, the API responds with `404 Not Found`.
+
+## Project scripts
+
+| Command | Description |
+| --- | --- |
+| `npm run dev` | Run the TypeScript server with Nodemon |
+| `npm run build` | Compile TypeScript into `dist/` |
+| `npm run start` | Run the compiled server from `dist/` |
