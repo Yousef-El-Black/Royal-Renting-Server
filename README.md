@@ -50,13 +50,14 @@ Request body:
 
 ```json
 {
+  "lang": "fr",
   "image": "https://example.com/onboarding.png",
   "title": "Welcome",
   "desc": "Welcome to Royal Renting"
 }
 ```
 
-The server appends the item to the existing preferences document, or creates one if none exists. Each onboarding item receives a MongoDB subdocument `_id`; use that ID to delete the item later.
+`lang` is required and can be any language code, such as `en`, `ar`, or `fr`. Each onboarding item stores one language, so adding another language means creating another item with that language code. The server appends it to the existing preferences document, or creates one if none exists. Each item receives a MongoDB subdocument `_id`; use that ID to delete the item later.
 
 Example response body:
 
@@ -66,6 +67,7 @@ Example response body:
   "onboarding": [
     {
       "_id": "ONBOARDING_ITEM_ID",
+      "lang": "fr",
       "image": "https://example.com/onboarding.png",
       "title": "Welcome",
       "desc": "Welcome to Royal Renting"

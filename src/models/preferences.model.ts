@@ -6,6 +6,7 @@ const PreferencesSchema: Schema = new Schema(
       type: [
         {
           _id: { type: Schema.Types.ObjectId, auto: true },
+          lang: { type: String, required: true, trim: true, default: "en" },
           image: String,
           title: String,
           desc: String,

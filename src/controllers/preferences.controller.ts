@@ -7,27 +7,27 @@ export const createOnboardingPreferencesController = async (
   res: Response,
 ) => {
   try {
-    const { image, title, desc } = req.body;
+    const { lang, image, title, desc } = req.body;
+    if (typeof lang !== "string" || !lang.trim()) {
+      return res.status(400).json({ message: "lang is required" });
+    }
+
+    const onboardingItem = { lang: lang.trim(), image, title, desc };
     const existingPreference = await PreferencesModel.findOne();
     if (existingPreference) {
       (
         existingPreference.onboarding as {
+          lang: string;
           image: typeof image;
           title: typeof title;
           desc: typeof desc;
         }[]
-      ).push({ image, title, desc });
+      ).push(onboardingItem);
       await existingPreference.save();
       return res.status(200).json(existingPreference);
     } else {
       const newPreference = new PreferencesModel({
-        onboarding: [
-          {
-            image,
-            title,
-            desc,
-          },
-        ],
+        onboarding: [onboardingItem],
       });
 
       await newPreference.save();
