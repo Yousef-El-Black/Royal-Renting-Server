@@ -7,7 +7,8 @@ export const createOnboardingPreferencesController = async (
   res: Response,
 ) => {
   try {
-    const { lang, image, title, desc } = req.body;
+    const lang = req.get("X-Locale");
+    const { image, title, desc } = req.body;
     if (typeof lang !== "string" || !lang.trim()) {
       return res.status(400).json({ message: "lang is required" });
     }

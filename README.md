@@ -54,6 +54,7 @@ When testing from a phone or emulator, replace `localhost` with an address that 
 | `GET` | `/` | Root greeting (`Hello, World!`) |
 | `POST` | `/api/preferences/onboarding` | Add an onboarding item |
 | `GET` | `/api/preferences/onboarding` | Retrieve the onboarding items |
+| `GET` | `/api/preferences/onboarding/:lang` | Retrieve an onboarding item by language |
 | `DELETE` | `/api/preferences/onboarding/:id` | Delete one onboarding item by its subdocument ID |
 
 ### Add an onboarding item
@@ -61,20 +62,20 @@ When testing from a phone or emulator, replace `localhost` with an address that 
 ```http
 POST /api/preferences/onboarding
 Content-Type: application/json
+X-Locale: fr
 ```
 
 Request body:
 
 ```json
 {
-  "lang": "fr",
   "image": "https://example.com/onboarding.png",
   "title": "Welcome",
   "desc": "Welcome to Royal Renting"
 }
 ```
 
-`lang` is required and can be any language code, such as `en`, `ar`, or `fr`. Each onboarding item stores one language, so adding another language means creating another item with that language code. The server appends it to the existing preferences document, or creates one if none exists. Each item receives a MongoDB subdocument `_id`; use that ID to delete the item later.
+The `X-Locale` header is required and can contain any language code, such as `en`, `ar`, or `fr`. Each onboarding item stores one language, so adding another language means creating another item with that language code. The server appends it to the existing preferences document, or creates one if none exists. Each item receives a MongoDB subdocument `_id`; use that ID to delete the item later.
 
 Example response body:
 
