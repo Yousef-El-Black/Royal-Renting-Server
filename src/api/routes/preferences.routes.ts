@@ -3,6 +3,7 @@ import {
   createOnboardingPreferencesController,
   deleteOnboardingPreferencesController,
   getOnboardingPreferencesController,
+  getOnboardingPreferencesByLangController,
 } from "../../controllers/preferences.controller";
 
 const preferencesRouter: IRouter = Router();
@@ -10,6 +11,11 @@ const preferencesRouter: IRouter = Router();
 preferencesRouter.post("/onboarding", createOnboardingPreferencesController);
 
 preferencesRouter.get("/onboarding", getOnboardingPreferencesController);
+
+preferencesRouter.get(
+  "/onboarding/:lang",
+  getOnboardingPreferencesByLangController,
+);
 
 preferencesRouter.delete(
   "/onboarding/:id",

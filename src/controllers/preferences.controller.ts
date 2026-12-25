@@ -54,6 +54,29 @@ export const getOnboardingPreferencesController = async (
   }
 };
 
+// Get Onboarding Preferences Controller by Lang
+export const getOnboardingPreferencesByLangController = async (
+  req: Request,
+  res: Response,
+) => {
+  try {
+    const { lang } = req.params;
+    const preferences = await PreferencesModel.findOne();
+    if (!preferences) {
+      return res.status(404).json({ message: "Preferences not found" });
+    }
+    const onboardingItem = (preferences.onboarding as { lang: string }[]).find(
+      (item) => item.lang === lang,
+    );
+    if (!onboardingItem) {
+      return res.status(404).json({ message: "Onboarding item not found" });
+    }
+    res.status(200).json(onboardingItem);
+  } catch (err) {
+    res.status(500).json(err);
+  }
+};
+
 // Delete an Onboarding Preferences Controller
 export const deleteOnboardingPreferencesController = async (
   req: Request,
