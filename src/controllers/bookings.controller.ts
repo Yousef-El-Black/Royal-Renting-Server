@@ -1,0 +1,262 @@
+import { Request, Response } from "express";
+import { z } from "zod";
+import ApartmentsModel from "../models/apartments.model";
+import { getRules } from "../models/bookingRules.model";
+import BookingsModel, { Booking } from "../models/bookings.model";
+import { day } from "../utils/apartmentInput";
+import {
+  approveChange,
+  arrivalTime,
+  cancelBooking,
+  cancellationTerms,
+  closeDateChanges,
+  createBooking,
+  departureTime,
+  expireUnpaid,
+  openChange,
+  planChange,
+} from "../utils/bookings";
+import {
+  guideAvailableAt,
+  toBookingList,
+  toChangeView,
+  toGuestBooking,
+} from "../utils/bookingViews";
+import { HttpError } from "../utils/httpError";
+import { requestLanguage } from "../utils/locale";
+import { objectId } from "../utils/objectId";
+import { todayInCairo } from "../utils/pricing";
+import { checkGuests } from "../utils/stayRules";
+
+// Stops one account from holding many apartments without paying.
+const MAX_UNPAID_BOOKINGS = 3;
+
+const people = {
+  adults: z.number().int().min(1).max(50),
+  children: z.number().int().min(0).max(50).default(0),
+};
+const reason = z.string().trim().max(500).optional();
+
+export const changeBody = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("extend"), checkOut: day }),
+  z.object({ type: z.literal("dates"), checkIn: day, checkOut: day }),
+]);
+
+const findMine = async (req: Request) => {
+  await expireUnpaid();
+  const id = objectId.safeParse(req.params.id);
+  const booking = id.success
+    ? await BookingsModel.findOne({ _id: id.data, guestId: req.guest!._id })
+    : null;
+  if (!booking) throw new HttpError(404, "Booking not found");
+  return booking;
+};
+
+// Create Booking Controller (holds the dates until the payment time ends)
+export const createBookingController = async (req: Request, res: Response) => {
+  const input = z
+    .object({ apartmentId: objectId, checkIn: day, checkOut: day, ...people })
+    .parse(req.body);
+  const guest = req.guest!;
+  if (!guest.fullName) {
+    throw new HttpError(409, "Complete your profile before booking");
+  }
+  await expireUnpaid();
+  const unpaid = await BookingsModel.countDocuments({
+    guestId: guest._id,
+    status: "awaiting_payment",
+  });
+  if (unpaid >= MAX_UNPAID_BOOKINGS) {
+    throw new HttpError(409, "Pay for or cancel your other bookings first");
+  }
+  const { apartmentId, ...stay } = input;
+  const apartment = await ApartmentsModel.findOne({
+    _id: apartmentId,
+    visible: { $ne: false },
+  });
+  if (!apartment) throw new HttpError(404, "Apartment not found");
+  const booking = await createBooking(
+    apartment,
+    {
+      source: "app",
+      guestId: guest._id,
+      guestName: guest.fullName,
+      guestPhone: guest.phone,
+      guestEmail: guest.email,
+    },
+    stay,
+  );
+  res.status(201).json(await toGuestBooking(req, booking));
+};
+
+// Get My Bookings Controller
+export const getMyBookingsController = async (req: Request, res: Response) => {
+  const { tab } = z
+    .object({ tab: z.enum(["upcoming", "past", "cancelled"]).default("upcoming") })
+    .parse(req.query);
+  await expireUnpaid();
+  const today = todayInCairo();
+  const filters = {
+    upcoming: {
+      status: { $in: ["awaiting_payment", "confirmed"] as Booking["status"][] },
+      checkOut: { $gte: today },
+    },
+    past: { status: "confirmed" as const, checkOut: { $lt: today } },
+    cancelled: { status: "cancelled" as const },
+  };
+  const bookings = await BookingsModel.find({
+    guestId: req.guest!._id,
+    ...filters[tab],
+  }).sort({ checkIn: tab === "upcoming" ? 1 : -1, _id: 1 });
+  res.json(await toBookingList(req, bookings));
+};
+
+// Get My Booking Controller
+export const getMyBookingController = async (req: Request, res: Response) => {
+  res.json(await toGuestBooking(req, await findMine(req)));
+};
+
+// Get Check-in Guide Controller
+export const getGuideController = async (req: Request, res: Response) => {
+  const booking = await findMine(req);
+  const apartment = await ApartmentsModel.findById(booking.apartmentId);
+  if (
+    booking.status !== "confirmed" ||
+    !apartment ||
+    apartment.checkInGuide?.enabled === false
+  ) {
+    throw new HttpError(404, "There is no check-in guide for this booking");
+  }
+  const availableAt = await guideAvailableAt(booking, apartment);
+  if (new Date() < availableAt) {
+    throw new HttpError(409, "The check-in guide isn't ready yet", {
+      availableAt,
+    });
+  }
+  if (new Date() > departureTime(booking)) {
+    throw new HttpError(410, "This stay has ended");
+  }
+  await BookingsModel.updateOne(
+    { _id: booking._id },
+    { $set: { guideOpenedAt: new Date() } },
+  );
+  const lang = requestLanguage(req);
+  const text =
+    apartment.details.find((item) => item.lang === lang) ??
+    apartment.details[0];
+  res.json({
+    number: booking.number,
+    doorCode: booking.doorCode,
+    validFrom: arrivalTime(booking),
+    validUntil: departureTime(booking),
+    address: text?.address,
+    latitude: apartment.latitude,
+    longitude: apartment.longitude,
+    wifiName: apartment.checkInGuide?.wifiName,
+    wifiPassword: apartment.checkInGuide?.wifiPassword,
+    checkInTime: booking.checkInTime,
+    checkOutTime: booking.checkOutTime,
+  });
+};
+
+const checkCanCancel = (booking: Booking) => {
+  if (!["awaiting_payment", "confirmed"].includes(booking.status)) {
+    throw new HttpError(409, "This booking can't be cancelled");
+  }
+  if (new Date() >= arrivalTime(booking)) {
+    throw new HttpError(409, "This stay has started. Please contact us");
+  }
+};
+
+// Preview My Cancellation Controller
+export const getCancellationController = async (
+  req: Request,
+  res: Response,
+) => {
+  const booking = await findMine(req);
+  checkCanCancel(booking);
+  res.json(await cancellationTerms(booking));
+};
+
+// Cancel My Booking Controller
+export const cancelMyBookingController = async (
+  req: Request,
+  res: Response,
+) => {
+  const body = z.object({ reason }).parse(req.body ?? {});
+  const booking = await findMine(req);
+  checkCanCancel(booking);
+  const terms = await cancellationTerms(booking);
+  const immediate =
+    booking.status === "awaiting_payment" || (terms.free && terms.autoRefund);
+  if (immediate) {
+    const cancelled = await cancelBooking(booking, {
+      reason: body.reason,
+      fee: terms.cancellationFee,
+    });
+    return res.json({
+      cancelled: true,
+      booking: await toGuestBooking(req, cancelled),
+    });
+  }
+  await closeDateChanges(booking);
+  await openChange(booking, {
+    type: "cancel",
+    reason: body.reason,
+    // The terms at the moment the guest asked, however long approval takes.
+    difference: -terms.refundAmount,
+  });
+  return res.status(202).json({
+    cancelled: false,
+    booking: await toGuestBooking(req, await findMine(req)),
+  });
+};
+
+// Preview a Change Controller
+export const previewChangeController = async (req: Request, res: Response) => {
+  const booking = await findMine(req);
+  const plan = await planChange(booking, changeBody.parse(req.body), false);
+  res.json({ ...plan, currentTotal: booking.total });
+};
+
+// Request a Change Controller
+export const requestChangeController = async (req: Request, res: Response) => {
+  const input = changeBody.parse(req.body);
+  const booking = await findMine(req);
+  const { total: _total, ...plan } = await planChange(booking, input, false);
+  let request = await openChange(booking, { type: input.type, ...plan });
+  if (input.type === "extend" && (await getRules()).autoApproveExtensions) {
+    // If the dates aren't free, the request stays for staff to answer.
+    request = await approveChange(request).catch((err) => {
+      if (err instanceof HttpError && err.status === 409) return request;
+      throw err;
+    });
+  }
+  res.status(201).json(toChangeView(request));
+};
+
+// Change My Guests Controller
+export const updateMyGuestsController = async (
+  req: Request,
+  res: Response,
+) => {
+  const input = z.object(people).parse(req.body);
+  const booking = await findMine(req);
+  if (
+    !["awaiting_payment", "confirmed"].includes(booking.status) ||
+    new Date() >= departureTime(booking)
+  ) {
+    throw new HttpError(409, "This booking can't be changed");
+  }
+  const apartment = await ApartmentsModel.findById(booking.apartmentId);
+  if (!apartment) throw new HttpError(404, "Apartment not found");
+  checkGuests(apartment, input.adults + input.children);
+  await BookingsModel.updateOne(
+    { _id: booking._id },
+    {
+      $set: input,
+      $push: { activity: { type: "guests_changed", at: new Date() } },
+    },
+  );
+  res.json(await toGuestBooking(req, await findMine(req)));
+};

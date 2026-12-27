@@ -1,0 +1,173 @@
+import { Request } from "express";
+import ApartmentsModel, { Apartment } from "../models/apartments.model";
+import AreasModel from "../models/areas.model";
+import { getRules } from "../models/bookingRules.model";
+import { Booking } from "../models/bookings.model";
+import ChangeRequestsModel, {
+  ChangeRequest,
+} from "../models/changeRequests.model";
+import { arrivalTime, departureTime } from "./bookings";
+import { imageUrl } from "./images";
+import { requestLanguage } from "./locale";
+import { todayInCairo } from "./pricing";
+
+const stage = (booking: Booking, today: string) => {
+  if (booking.status !== "confirmed") return booking.status;
+  if (booking.checkOut < today) return "completed";
+  if (booking.checkOut === today) return "departs_today";
+  if (booking.checkIn === today) return "arrives_today";
+  return booking.checkIn < today ? "staying" : "confirmed";
+};
+
+export const guideAvailableAt = async (
+  booking: Booking,
+  apartment: Apartment | null,
+) => {
+  const hours =
+    apartment?.checkInGuide?.sendHoursBefore ??
+    (await getRules()).guideHoursBefore;
+  const automatic = new Date(
+    arrivalTime(booking).getTime() - hours * 60 * 60 * 1000,
+  );
+  return booking.guideSentAt && booking.guideSentAt < automatic
+    ? booking.guideSentAt
+    : automatic;
+};
+
+export const toChangeView = (request: ChangeRequest) => ({
+  _id: request._id,
+  type: request.type,
+  status: request.status,
+  checkIn: request.checkIn,
+  checkOut: request.checkOut,
+  nightCount: request.nights.length,
+  difference: request.difference,
+  reason: request.reason,
+  declineReason: request.declineReason,
+  payUntil: request.holdExpiresAt,
+  createdAt: request.createdAt,
+});
+
+const summary = (
+  req: Request,
+  booking: Booking,
+  apartment: Apartment | undefined,
+  change: ChangeRequest | undefined,
+) => ({
+  _id: booking._id,
+  number: booking.number,
+  status: booking.status,
+  stage: stage(booking, todayInCairo()),
+  apartment: {
+    _id: booking.apartmentId,
+    title: booking.apartmentTitle?.[requestLanguage(req)],
+    cover: apartment?.photos[0]
+      ? imageUrl(req, apartment.photos[0].imageId)
+      : null,
+  },
+  checkIn: booking.checkIn,
+  checkOut: booking.checkOut,
+  checkInTime: booking.checkInTime,
+  checkOutTime: booking.checkOutTime,
+  nightCount: booking.nights.length,
+  adults: booking.adults,
+  children: booking.children,
+  total: booking.total,
+  paymentMethod: booking.paymentMethod ?? null,
+  payUntil: booking.holdExpiresAt ?? null,
+  openChange: change ? toChangeView(change) : null,
+});
+
+const loadRelated = async (bookings: Booking[]) => {
+  const [apartments, changes] = await Promise.all([
+    ApartmentsModel.find({ _id: { $in: bookings.map((b) => b.apartmentId) } }),
+    ChangeRequestsModel.find({
+      bookingId: { $in: bookings.map((b) => b._id) },
+      open: true,
+    }),
+  ]);
+  return {
+    apartments: new Map(apartments.map((a) => [a.id as string, a])),
+    changes: new Map(changes.map((c) => [String(c.bookingId), c])),
+  };
+};
+
+export const toBookingList = async (
+  req: Request,
+  bookings: Booking[],
+  forStaff = false,
+) => {
+  const { apartments, changes } = await loadRelated(bookings);
+  return bookings.map((booking) => ({
+    ...summary(
+      req,
+      booking,
+      apartments.get(String(booking.apartmentId)),
+      changes.get(booking.id),
+    ),
+    ...(forStaff && {
+      source: booking.source,
+      guestId: booking.guestId ?? null,
+      guestName: booking.guestName,
+      guestPhone: booking.guestPhone,
+    }),
+  }));
+};
+
+const money = (booking: Booking) => ({
+  nights: booking.nights,
+  serviceFee: booking.serviceFee,
+  amountPaid: booking.amountPaid,
+  refunds: booking.refunds,
+  cancelledAt: booking.cancelledAt ?? null,
+  cancelReason: booking.cancelReason ?? null,
+  cancellationFee: booking.cancellationFee ?? null,
+});
+
+export const toGuestBooking = async (req: Request, booking: Booking) => {
+  const { apartments, changes } = await loadRelated([booking]);
+  const apartment = apartments.get(String(booking.apartmentId));
+  const lang = requestLanguage(req);
+  const area = apartment?.areaId
+    ? await AreasModel.findById(apartment.areaId)
+    : null;
+  const text =
+    apartment?.details.find((item) => item.lang === lang) ??
+    apartment?.details[0];
+  const confirmed = booking.status === "confirmed";
+  return {
+    ...summary(req, booking, apartment, changes.get(booking.id)),
+    ...money(booking),
+    location: area
+      ? { name: area.name?.[lang], city: area.city?.[lang] }
+      : null,
+    // Shared only once the booking is confirmed.
+    address: confirmed ? (text?.address ?? null) : null,
+    guideAvailableAt:
+      confirmed && apartment?.checkInGuide?.enabled !== false
+        ? await guideAvailableAt(booking, apartment ?? null)
+        : null,
+  };
+};
+
+export const toStaffBooking = async (req: Request, booking: Booking) => {
+  const [listed] = await toBookingList(req, [booking], true);
+  const apartment = await ApartmentsModel.findById(booking.apartmentId);
+  return {
+    ...listed,
+    ...money(booking),
+    guestEmail: booking.guestEmail,
+    doorCode: booking.doorCode
+      ? {
+          code: booking.doorCode,
+          validFrom: arrivalTime(booking),
+          validUntil: departureTime(booking),
+        }
+      : null,
+    wifiName: apartment?.checkInGuide?.wifiName ?? "",
+    guideAvailableAt: await guideAvailableAt(booking, apartment),
+    guideOpenedAt: booking.guideOpenedAt ?? null,
+    activity: booking.activity,
+    createdAt: booking.createdAt,
+  };
+};

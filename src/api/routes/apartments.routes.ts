@@ -2,6 +2,7 @@ import { Router, IRouter } from "express";
 import {
   getAllApartmentsController,
   getApartmentByIdController,
+  getAvailabilityController,
   deleteApartmentController,
   createApartmentController,
   getApartmentsByPageController,
@@ -37,6 +38,8 @@ apartmentsRouter.put("/order", canEdit, orderApartmentsController);
 apartmentsRouter.get("/:id", getApartmentByIdController);
 
 apartmentsRouter.get("/:id/quote", quoteApartmentController);
+
+apartmentsRouter.get("/:id/availability", getAvailabilityController);
 
 apartmentsRouter.delete("/:id", canEdit, deleteApartmentController);
 

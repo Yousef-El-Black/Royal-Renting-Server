@@ -4,6 +4,9 @@ import apartmentsRouter from "./routes/apartments.routes";
 import amenitiesRouter from "./routes/amenities.routes";
 import areasRouter from "./routes/areas.routes";
 import authRouter from "./routes/auth.routes";
+import bookingRulesRouter from "./routes/bookingRules.routes";
+import bookingsRouter from "./routes/bookings.routes";
+import calendarRouter from "./routes/calendar.routes";
 import guestsRouter from "./routes/guests.routes";
 import imagesRouter from "./routes/images.routes";
 import staffRouter from "./routes/staff.routes";
@@ -25,5 +28,11 @@ mainRouter.use("/areas", areasRouter);
 mainRouter.use("/amenities", amenitiesRouter);
 
 mainRouter.use("/images", imagesRouter);
+
+mainRouter.use("/bookings", bookingsRouter);
+
+mainRouter.use("/calendar", calendarRouter);
+
+mainRouter.use("/booking-rules", bookingRulesRouter);
 
 export default mainRouter;

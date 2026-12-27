@@ -3,6 +3,10 @@ import { Types } from "mongoose";
 import { z } from "zod";
 import AmenitiesModel from "../models/amenities.model";
 import ApartmentsModel, { Apartment } from "../models/apartments.model";
+import BlocksModel from "../models/blocks.model";
+import BookingsModel from "../models/bookings.model";
+import { getRules } from "../models/bookingRules.model";
+import NightsModel from "../models/nights.model";
 import AreasModel from "../models/areas.model";
 import {
   ApartmentInput,
@@ -16,17 +20,11 @@ import { toGuestView, toStaffView } from "../utils/apartmentViews";
 import { HttpError } from "../utils/httpError";
 import { deleteUnusedImages, imageExists } from "../utils/images";
 import { objectId } from "../utils/objectId";
-import {
-  addDays,
-  countNights,
-  priceStay,
-  todayInCairo,
-} from "../utils/pricing";
+import { takenNights } from "../utils/nights";
+import { countNights, priceStay, todayInCairo } from "../utils/pricing";
+import { checkStay } from "../utils/stayRules";
 
 const PAGE_SIZE = 10;
-// From "Times and rules" in the app dashboard.
-const MAX_NIGHTS = 90;
-const MAX_DAYS_AHEAD = 365;
 
 const VISIBLE = { visible: { $ne: false } };
 
@@ -179,43 +177,42 @@ export const quoteApartmentController = async (req: Request, res: Response) => {
     })
     .parse(req.query);
   const apartment = await findApartment(req.params.id, VISIBLE);
-  const nights = countNights(checkIn, checkOut);
-  const today = todayInCairo();
-
-  if (apartment.bookingsPaused) {
-    throw new HttpError(409, "This apartment isn't taking bookings right now");
-  }
-  if (nights < 1) {
-    throw new HttpError(400, "Check-out must be after check-in");
-  }
-  if (checkIn < today) throw new HttpError(400, "Check-in is in the past");
-  if (checkIn > addDays(today, MAX_DAYS_AHEAD)) {
-    throw new HttpError(400, "Check-in is too far ahead");
-  }
-  if (nights < apartment.minStay) {
-    throw new HttpError(400, "The stay is shorter than the minimum", {
-      minStay: apartment.minStay,
-    });
-  }
-  if (nights > MAX_NIGHTS) {
-    throw new HttpError(400, "The stay is longer than the maximum", {
-      maxStay: MAX_NIGHTS,
-    });
-  }
-  if (guests > apartment.guestCapacity) {
-    throw new HttpError(400, "Too many guests for this apartment", {
-      guestCapacity: apartment.guestCapacity,
-    });
+  const rules = await getRules();
+  checkStay(apartment, rules, { checkIn, checkOut, guests });
+  const taken = await takenNights([apartment._id], checkIn, checkOut);
+  if (taken.length) {
+    throw new HttpError(409, "The apartment isn't free on these dates");
   }
   const stay = priceStay(apartment, checkIn, checkOut);
   res.json({
     checkIn,
     checkOut,
     guests,
-    nightCount: nights,
+    nightCount: stay.nights.length,
     nights: stay.nights,
-    total: stay.total,
+    subtotal: stay.total,
+    serviceFee: rules.serviceFee,
+    total: stay.total + rules.serviceFee,
     currency: "EGP",
+  });
+};
+
+// Get Taken Nights Controller (for the app's date picker)
+export const getAvailabilityController = async (
+  req: Request,
+  res: Response,
+) => {
+  const { from, to } = z.object({ from: day, to: day }).parse(req.query);
+  if (countNights(from, to) < 1 || countNights(from, to) > 400) {
+    throw new HttpError(400, "Choose a period of 1 to 400 days");
+  }
+  const apartment = await findApartment(req.params.id, VISIBLE);
+  const taken = await takenNights([apartment._id], from, to);
+  res.json({
+    from,
+    to,
+    bookingsPaused: apartment.bookingsPaused,
+    takenNights: taken.map(({ night }) => night),
   });
 };
 
@@ -297,7 +294,20 @@ export const deleteApartmentController = async (
   res: Response,
 ) => {
   const apartment = await findApartment(req.params.id);
+  const busy = await BookingsModel.exists({
+    apartmentId: apartment._id,
+    status: { $in: ["awaiting_payment", "confirmed"] },
+    checkOut: { $gte: todayInCairo() },
+  });
+  if (busy) {
+    throw new HttpError(
+      409,
+      "This apartment has upcoming bookings. Hide it or pause bookings instead",
+    );
+  }
   await apartment.deleteOne();
+  await BlocksModel.deleteMany({ apartmentId: apartment._id });
+  await NightsModel.deleteMany({ apartmentId: apartment._id });
   await deleteUnusedImages(photoIds(apartment));
   res.json({ message: "Apartment deleted successfully" });
 };

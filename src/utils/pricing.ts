@@ -35,6 +35,28 @@ export const todayInCairo = () =>
     new Date(),
   );
 
+const cairoOffset = (at: number) => {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "Africa/Cairo",
+    timeZoneName: "longOffset",
+  }).formatToParts(at);
+  const name = parts.find(({ type }) => type === "timeZoneName")!.value;
+  const [, sign, hours, minutes] = name.match(/([+-])(\d\d):(\d\d)/)!;
+  return (sign === "-" ? -1 : 1) * (Number(hours) * 60 + Number(minutes));
+};
+
+// The moment a clock in Cairo shows this day and time, in summer or winter.
+export const cairoTime = (day: string, time: string) => {
+  const utc = Date.parse(`${day}T${time}:00Z`);
+  const guess = utc - cairoOffset(utc) * 60_000;
+  return new Date(utc - cairoOffset(guess) * 60_000);
+};
+
+export const listDays = (from: string, to: string) =>
+  Array.from({ length: Math.max(0, countNights(from, to)) }, (_, index) =>
+    addDays(from, index),
+  );
+
 export const nightPrice = (rules: PriceRules, day: string) => {
   // "YYYY-MM-DD" days sort the same way as text.
   const season = rules.seasonalPrices.find(
@@ -52,13 +74,10 @@ export const priceStay = (
   checkIn: string,
   checkOut: string,
 ) => {
-  const nights = Array.from(
-    { length: countNights(checkIn, checkOut) },
-    (_, index) => {
-      const date = addDays(checkIn, index);
-      return { date, price: nightPrice(rules, date) };
-    },
-  );
+  const nights = listDays(checkIn, checkOut).map((date) => ({
+    date,
+    price: nightPrice(rules, date),
+  }));
   return {
     nights,
     total: nights.reduce((sum, night) => sum + night.price, 0),
