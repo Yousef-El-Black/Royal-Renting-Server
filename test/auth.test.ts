@@ -94,7 +94,7 @@ describe("Guest sign-in", () => {
     expect(sent.status).toBe(200);
     expect(sent.body).toMatchObject({
       expiresInSeconds: 600,
-      resendAfterSeconds: 45,
+      resendAfterSeconds: 60,
     });
     expect(JSON.stringify(sent.body)).not.toContain(lastCode());
     expect(email.sendSignInCode).toHaveBeenCalledWith(
@@ -177,14 +177,14 @@ describe("Guest sign-in", () => {
     expect(res.status).toBe(400);
   });
 
-  it("limits resending to every 45 seconds and 10 codes a day", async () => {
+  it("limits resending to every 60 seconds and 10 codes a day", async () => {
     const send = () => post("/auth/guest/code", { email: "guest@example.com" });
     expect((await send()).status).toBe(200);
     const early = await send();
     expect(early.status).toBe(429);
-    expect(early.body.retryAfterSeconds).toBeLessThanOrEqual(45);
+    expect(early.body.retryAfterSeconds).toBeLessThanOrEqual(60);
 
-    const past = new Date(Date.now() - 46_000);
+    const past = new Date(Date.now() - 61_000);
     await SignInCodesModel.updateOne({}, { lastSentAt: past });
     expect((await send()).status).toBe(200);
 

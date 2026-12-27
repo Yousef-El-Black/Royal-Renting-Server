@@ -15,13 +15,14 @@ Install dependencies:
 npm install
 ```
 
-Copy `.env.example` to `.env` and fill it in. `.env` is ignored by Git and must never be committed.
+Copy `.env.example` to `.env` and fill it in. `.env` is ignored by Git and must never be committed. On a hosting service, add the same variables in its settings before deploying.
 
 | Variable | Description | Default |
 | --- | --- | --- |
 | `PORT` | HTTP port for the API | `3000` |
 | `DB_URI` | MongoDB connection URI | `mongodb://localhost:27017/myapp` |
 | `JWT_SECRET` | Long random secret that signs sessions. **Required**, the server doesn't start without it | none |
+| `TRUST_PROXY_HOPS` | Number of proxies in front of the server, so sign-in limits see each visitor's own address | `1` |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` | Account that sends emails. Without a host, emails are printed to the console in development and refused when `NODE_ENV=production` | port `587` |
 | `EMAIL_FROM` | Sender of the emails | `Royal Rent <no-reply@localhost>` |
 | `STAFF_PASSWORD_URL` | Dashboard page where staff choose a password; `?token=` is added to it | `http://localhost:5173/set-password` |
@@ -99,7 +100,7 @@ POST /api/auth/guest/code      { "email": "name@email.com" }
 POST /api/auth/guest/verify    { "email": "name@email.com", "code": "4719" }
 ```
 
-`X-Locale: ar` sends the email in Arabic. A code lasts 10 minutes, allows 5 attempts, and can be sent again after 45 seconds, up to 10 times a day. A `429` answer to `/guest/code` includes `retryAfterSeconds` when one of these limits is hit. A wrong code returns `400` with `attemptsLeft`.
+`X-Locale: ar` sends the email in Arabic. A code lasts 10 minutes, allows 5 attempts, and can be sent again after 60 seconds, up to 10 times a day. A `429` answer to `/guest/code` includes `retryAfterSeconds` when one of these limits is hit. A wrong code returns `400` with `attemptsLeft`.
 
 `verify` returns `accessToken`, `refreshToken`, `expiresInSeconds` and `guest`. When `guest.profileComplete` is `false`, show the "One last step" screen and save it with `PATCH /api/guests/me` (`fullName`, `phone`, `nationality`, `language`, `offersOptIn`).
 

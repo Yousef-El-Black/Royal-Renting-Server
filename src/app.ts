@@ -2,12 +2,13 @@ import cors from "cors";
 import express from "express";
 import helmet from "helmet";
 import mainRouter from "./api";
+import { config } from "./config";
 import { errorHandler, notFound } from "./middleware/errors";
 
 const app = express();
 
-// The server runs behind one proxy (Vercel), which reports the real client IP.
-app.set("trust proxy", 1);
+// The hosting proxy reports the real client IP.
+app.set("trust proxy", config.trustProxyHops);
 
 app.use(helmet());
 

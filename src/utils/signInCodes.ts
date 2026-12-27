@@ -3,9 +3,9 @@ import SignInCodesModel from "../models/signInCodes.model";
 import { hashCode, safeEqual } from "./crypto";
 import { HttpError } from "./httpError";
 
-// 10 minutes comes from "App settings", 45 seconds from the "Verify code" screen.
+// Both come from the "Times and rules" page of the app dashboard.
 export const CODE_TTL_SECONDS = 10 * 60;
-export const RESEND_AFTER_SECONDS = 45;
+export const RESEND_AFTER_SECONDS = 60;
 const MAX_ATTEMPTS = 5;
 const MAX_CODES_PER_DAY = 10;
 const DAY_MS = 24 * 60 * 60 * 1000;

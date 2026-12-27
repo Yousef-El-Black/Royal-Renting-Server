@@ -10,6 +10,7 @@ export const config = {
   port: process.env.PORT || 3000,
   dbUri: process.env.DB_URI || "mongodb://localhost:27017/myapp",
   jwtSecret,
+  trustProxyHops: Number(process.env.TRUST_PROXY_HOPS ?? 1),
   isProduction: process.env.NODE_ENV === "production",
   smtp: {
     host: process.env.SMTP_HOST || "",
