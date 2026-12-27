@@ -11,6 +11,7 @@ import calendarRouter from "./routes/calendar.routes";
 import carBookingsRouter from "./routes/carBookings.routes";
 import carsRouter from "./routes/cars.routes";
 import carTypesRouter from "./routes/carTypes.routes";
+import contentRouter from "./routes/content.routes";
 import driversRouter from "./routes/drivers.routes";
 import favoritesRouter from "./routes/favorites.routes";
 import guestsRouter from "./routes/guests.routes";
@@ -64,5 +65,7 @@ mainRouter.use("/notifications", notificationsRouter);
 mainRouter.use("/payments", paymentsRouter);
 
 mainRouter.use("/reports", reportsRouter);
+
+mainRouter.use("/content", contentRouter);
 
 export default mainRouter;

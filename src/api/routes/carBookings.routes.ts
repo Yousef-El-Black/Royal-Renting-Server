@@ -18,6 +18,7 @@ import {
   sendDriverDetailsController,
 } from "../../controllers/manageCarBookings.controller";
 import { requireGuest, requireStaff } from "../../middleware/auth";
+import { notInMaintenance } from "../../middleware/maintenance";
 
 const carBookingsRouter: IRouter = Router();
 
@@ -69,7 +70,7 @@ carBookingsRouter.post(
 
 carBookingsRouter.use(requireGuest);
 
-carBookingsRouter.post("/", createCarBookingController);
+carBookingsRouter.post("/", notInMaintenance, createCarBookingController);
 
 carBookingsRouter.get("/", getMyCarBookingsController);
 

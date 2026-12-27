@@ -1,5 +1,6 @@
 import nodemailer from "nodemailer";
 import { config } from "../config";
+import { getContent } from "./content";
 import { HttpError } from "./httpError";
 import { fill, getMessage } from "./messageTemplates";
 
@@ -16,6 +17,10 @@ const transport = config.smtp.host
     })
   : null;
 
+// The dashboard sets the name. The address must belong to the mail account.
+const senderAddress =
+  config.emailFrom.match(/<([^<>]+)>/)?.[1] ?? config.emailFrom;
+
 export const sendEmail = async (to: string, subject: string, text: string) => {
   if (!transport) {
     if (config.isProduction) {
@@ -26,7 +31,14 @@ export const sendEmail = async (to: string, subject: string, text: string) => {
     return;
   }
   try {
-    await transport.sendMail({ from: config.emailFrom, to, subject, text });
+    const { senderName, replyTo } = await getContent("messaging");
+    await transport.sendMail({
+      from: { name: senderName, address: senderAddress },
+      ...(replyTo && { replyTo }),
+      to,
+      subject,
+      text,
+    });
   } catch (err) {
     console.error("Failed to send email:", err);
     throw new HttpError(502, "Could not send the email. Please try again");

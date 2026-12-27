@@ -1,6 +1,6 @@
 # Royal Renting Server
 
-An Express and TypeScript API for the Royal Rent app and its dashboard: guest and staff sign-in, onboarding screens, apartments, bookings, the calendar, car rentals, guest accounts, reviews, notifications and reports.
+An Express and TypeScript API for the Royal Rent app and its dashboard: guest and staff sign-in, onboarding screens, apartments, bookings, the calendar, car rentals, guest accounts, reviews, notifications, reports and app content.
 
 ## Requirements
 
@@ -101,7 +101,7 @@ When testing from a phone or emulator, replace `localhost` with an address that 
 | `PUT` | `/api/apartments/:id` | `listings:edit`: update an apartment by ID |
 | `DELETE` | `/api/apartments/:id` | `listings:edit`: delete an apartment by ID |
 
-Bookings and cars have their own tables under [Bookings](#bookings) and [Cars](#cars). Favorites, reviews, ID documents and accounts are under [Guests](#guests), messages under [Notifications](#notifications), and money under [Payments and reports](#payments-and-reports).
+Bookings and cars have their own tables under [Bookings](#bookings) and [Cars](#cars). Favorites, reviews, ID documents and accounts are under [Guests](#guests), messages under [Notifications](#notifications), money under [Payments and reports](#payments-and-reports), and the app's screens and texts under [App content](#app-content).
 
 ## Signing in
 
@@ -126,6 +126,8 @@ POST /api/auth/staff/verify    { "challengeToken": "...", "code": "471902" }
 ```
 
 `remember` keeps the session for 30 days without use instead of 12 hours. Permissions by role are in `src/config/roles.ts`, and match the "Team and permissions" page.
+
+The app design's welcome screens, with drafts, are now part of [App content](#app-content). These older endpoints still work, but the dashboard's "Welcome screens" page doesn't change them.
 
 ### Add an onboarding item
 
@@ -493,6 +495,70 @@ Every payment and refund has its own number, such as `PM-10042`. A cancelled boo
 | `GET` | `/api/reports/guests.xlsx` | `bookings:manage` | All guest accounts |
 
 Add `?period=week`, `month` (the default), `quarter`, `year`, or `custom` with `from` and `to`. Files follow the language in `X-Locale`.
+
+## App content
+
+The dashboard can change the app's screens, texts and settings without a new version of the app.
+
+### App
+
+Both need no sign-in and follow `X-Locale`.
+
+| Method | Endpoint | Description |
+| --- | --- | --- |
+| `GET` | `/api/content` | Everything the app needs when it opens: `home`, `welcome`, `emptyScreens`, `search`, `houseRules`, `faq`, `policies`, `identity`, `settings` and `whatsappMessage` |
+| `GET` | `/api/content/texts` | Every word of the app, by its key |
+| `POST` | `/api/guests/me/accept-policies` | `{ "version": 2 }`, the version the guest has read |
+
+Hidden sections, and home sections outside their dates, are left out. An `image` or a logo that is `null` means the app uses its own.
+
+Ask the guest to accept the policies when `policies.version` is above the `policiesVersion` in `/api/guests/me`. Show the update screen when `settings.version.required` is on and the app is older than the version there. In maintenance mode, booking answers `503` with the message to show.
+
+### Dashboard
+
+All of these need `content:edit`, except `settings`, which needs `settings:manage`.
+
+| Method | Endpoint | Description |
+| --- | --- | --- |
+| `GET` | `/api/content/manage/:key` | The page's `content` (the draft, if there is one) and what is `published` |
+| `PUT` | `/api/content/manage/:key` | Save the whole page as a draft. `settings` and `messaging` are live at once |
+| `POST` | `/api/content/manage/:key/publish` | Publish the draft |
+| `DELETE` | `/api/content/manage/:key/draft` | Drop the draft |
+| `GET` | `/api/content/manage/:key/original` | The original content, for "Restore original" |
+| `GET` | `/api/content/rule-values` | The values that texts can use, with what they show now |
+
+`:key` is `home`, `welcome`, `emptyScreens`, `search`, `houseRules`, `faq`, `policies`, `identity`, `settings` or `messaging`. The fields and the original content are in `src/config/content.ts`. Upload a photo with `POST /api/images` first, then send its `imageId`.
+
+Texts, questions and policies can use values such as `{freeCancelHours}` and `{checkInTime}`. They follow "Times and rules" when it changes.
+
+### The app's texts
+
+| Method | Endpoint | Description |
+| --- | --- | --- |
+| `POST` | `/api/content/texts/import` | Load the list from the app's code. Needs `settings:manage` |
+| `GET` | `/api/content/texts/manage?tab=all&section=&q=&page=1` | Tabs: `all`, `untranslated`, `edited` |
+| `PATCH` | `/api/content/texts/manage/:key` | Change `ar` or `en`, as a draft |
+| `POST` | `/api/content/texts/publish` | Publish every edited text |
+| `POST` | `/api/content/texts/restore` | Back to the original words, as drafts: `{ "keys": [] }` |
+
+The list starts empty. Import it once the app's keys are ready, and again with each new version. Texts that staff changed are kept.
+
+```json
+{
+  "texts": [
+    {
+      "key": "booking.book",
+      "section": "booking",
+      "name": "Book button",
+      "place": "Apartment page",
+      "ar": "احجز الآن",
+      "en": "Book now"
+    }
+  ]
+}
+```
+
+`section` is `welcome`, `home`, `apartment`, `booking`, `stays`, `cars`, `account`, `errors` or `buttons`.
 
 ## Project scripts
 

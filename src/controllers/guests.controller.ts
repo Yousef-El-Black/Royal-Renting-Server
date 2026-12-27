@@ -1,6 +1,7 @@
 import { Request, Response } from "express";
 import { z } from "zod";
 import AccountDeletionsModel from "../models/accountDeletions.model";
+import ContentModel from "../models/content.model";
 import { deleteGuest } from "../utils/guestAccounts";
 import { HttpError } from "../utils/httpError";
 import { deleteUnusedImages, saveImage } from "../utils/images";
@@ -56,6 +57,23 @@ export const updateMyPhotoController = async (req: Request, res: Response) => {
   guest.photoId = await saveImage(req.file.buffer);
   await guest.save();
   if (oldPhoto) await deleteUnusedImages([oldPhoto]);
+  res.json(toGuestResponse(guest));
+};
+
+// Accept Policies Controller
+export const acceptPoliciesController = async (req: Request, res: Response) => {
+  // The version the guest has read, from the app's content.
+  const { version } = z
+    .object({ version: z.number().int().min(1) })
+    .parse(req.body);
+  const latest = (await ContentModel.findById("policies"))?.version ?? 1;
+  if (version !== latest) {
+    throw new HttpError(409, "The policies have changed. Please read them again");
+  }
+  const guest = req.guest!;
+  guest.policiesVersion = version;
+  guest.policiesAcceptedAt = new Date();
+  await guest.save();
   res.json(toGuestResponse(guest));
 };
 

@@ -50,6 +50,8 @@ export const toGuestResponse = (guest: Guest) => ({
   offersOptIn: guest.offersOptIn,
   notifications: guest.notifications,
   photoId: guest.photoId ?? null,
+  // 0 means the guest hasn't accepted any version yet.
+  policiesVersion: guest.policiesVersion,
   // The app shows "One last step" until the guest has a name.
   profileComplete: Boolean(guest.fullName),
 });
