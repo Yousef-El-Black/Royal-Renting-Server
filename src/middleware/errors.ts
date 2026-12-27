@@ -28,7 +28,7 @@ export const errorHandler: ErrorRequestHandler = (err, _req, res, next) => {
     res.status(tooLarge ? 413 : 400).json({
       message: tooLarge
         ? "The photo must be 10 MB or smaller"
-        : 'Send one photo in the "image" field',
+        : "Too many photos, or a photo in the wrong field",
     });
     return;
   }

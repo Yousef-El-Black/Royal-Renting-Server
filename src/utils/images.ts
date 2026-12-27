@@ -3,7 +3,9 @@ import mongoose, { Types } from "mongoose";
 import sharp from "sharp";
 import ApartmentsModel from "../models/apartments.model";
 import CarsModel from "../models/cars.model";
+import GuestsModel from "../models/guests.model";
 import PreferencesModel from "../models/preferences.model";
+import ReviewsModel from "../models/reviews.model";
 import { HttpError } from "./httpError";
 
 // Photos are kept in MongoDB (GridFS), because hosting disks can be wiped on
@@ -14,11 +16,10 @@ const bucket = () => {
   return new mongoose.mongo.GridFSBucket(db, { bucketName: "images" });
 };
 
-export const saveImage = async (file: Buffer) => {
-  let webp: Buffer;
+export const toWebp = async (file: Buffer) => {
   try {
     // Also drops the photo's metadata, which can include where it was taken.
-    webp = await sharp(file, { limitInputPixels: 60_000_000 })
+    return await sharp(file, { limitInputPixels: 60_000_000 })
       .rotate()
       .resize({
         width: 2000,
@@ -31,6 +32,10 @@ export const saveImage = async (file: Buffer) => {
   } catch {
     throw new HttpError(400, "This file is not a photo we can read");
   }
+};
+
+export const saveImage = async (file: Buffer) => {
+  const webp = await toWebp(file);
   const upload = bucket().openUploadStream("photo.webp");
   await new Promise<void>((resolve, reject) => {
     upload.once("finish", () => resolve()).once("error", reject);
@@ -53,6 +58,8 @@ export const deleteUnusedImages = async (ids: Types.ObjectId[]) => {
     const used =
       (await ApartmentsModel.exists({ "photos.imageId": id })) ||
       (await CarsModel.exists({ photoIds: id })) ||
+      (await ReviewsModel.exists({ photoIds: id })) ||
+      (await GuestsModel.exists({ photoId: id })) ||
       (await PreferencesModel.exists({
         "onboarding.image": { $regex: String(id) },
       }));
