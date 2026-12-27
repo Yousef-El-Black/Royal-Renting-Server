@@ -56,6 +56,12 @@ When testing from a phone or emulator, replace `localhost` with an address that 
 | `GET` | `/api/preferences/onboarding` | Retrieve the onboarding items |
 | `GET` | `/api/preferences/onboarding/:lang` | Retrieve an onboarding item by language |
 | `DELETE` | `/api/preferences/onboarding/:id` | Delete one onboarding item by its subdocument ID |
+| `POST` | `/api/apartments` | Create an apartment |
+| `GET` | `/api/apartments` | Retrieve all apartments |
+| `GET` | `/api/apartments/page?page=1` | Retrieve apartments 10 per page |
+| `GET` | `/api/apartments/filter` | Filter apartments by price and area |
+| `GET` | `/api/apartments/:id` | Retrieve an apartment by ID |
+| `DELETE` | `/api/apartments/:id` | Delete an apartment by ID |
 
 ### Add an onboarding item
 
@@ -122,6 +128,96 @@ Success response:
 
 If no onboarding item has that ID, the API responds with `404 Not Found`.
 
+## Apartments
+
+Create an apartment with a localized details object:
+
+```http
+POST /api/apartments
+Content-Type: application/json
+X-Locale: en
+```
+
+```json
+{
+  "longitude": 31.2357,
+  "latitude": 30.0444,
+  "reviews": [],
+  "area": 120,
+  "guestCapacity": 4,
+  "baths": 2,
+  "bedrooms": 3,
+  "price": 250,
+  "details": {
+    "title": "Downtown apartment",
+    "about": "A furnished apartment near the city center.",
+    "address": "Cairo, Egypt",
+    "amenities": ["Wi-Fi", "Air conditioning"],
+    "rules": ["No smoking"]
+  }
+}
+```
+
+The optional `X-Locale` header defaults to `en`. It determines the `lang` stored in the apartment details object.
+
+Example success response:
+
+```json
+{
+  "message": "Apartment created successfully",
+  "apartment": {
+    "_id": "APARTMENT_ID",
+    "longitude": 31.2357,
+    "latitude": 30.0444,
+    "area": 120,
+    "guestCapacity": 4,
+    "baths": 2,
+    "bedrooms": 3,
+    "price": 250,
+    "details": [
+      {
+        "lang": "en",
+        "title": "Downtown apartment",
+        "address": "Cairo, Egypt"
+      }
+    ]
+  }
+}
+```
+
+### List and paginate apartments
+
+```http
+GET /api/apartments
+GET /api/apartments/page?page=2
+```
+
+Pagination returns 10 apartments per page. If `page` is omitted or is not a positive integer, the API starts at page 1.
+
+### Filter apartments
+
+```http
+GET /api/apartments/filter?minPrice=100&maxPrice=300&minArea=80&maxArea=150
+```
+
+Supported query parameters:
+
+| Parameter | Filter |
+| --- | --- |
+| `minPrice` | Minimum apartment price, inclusive |
+| `maxPrice` | Maximum apartment price, inclusive |
+| `minArea` | Minimum apartment area, inclusive |
+| `maxArea` | Maximum apartment area, inclusive |
+
+### Get or delete an apartment
+
+```http
+GET /api/apartments/:id
+DELETE /api/apartments/:id
+```
+
+If no apartment matches the supplied ID, the API responds with `404 Not Found`.
+
 ## Project scripts
 
 | Command | Description |
@@ -129,3 +225,4 @@ If no onboarding item has that ID, the API responds with `404 Not Found`.
 | `npm run dev` | Run the TypeScript server with Nodemon |
 | `npm run build` | Compile TypeScript into `dist/` |
 | `npm run start` | Run the compiled server from `dist/` |
+| `npm test` | Run the automated test suite |
