@@ -1,6 +1,6 @@
 # Royal Renting Server
 
-An Express and TypeScript API for the Royal Rent app and its dashboard: guest and staff sign-in, onboarding screens, apartments, bookings and the calendar.
+An Express and TypeScript API for the Royal Rent app and its dashboard: guest and staff sign-in, onboarding screens, apartments, bookings, the calendar and car rentals.
 
 ## Requirements
 
@@ -100,7 +100,7 @@ When testing from a phone or emulator, replace `localhost` with an address that 
 | `PUT` | `/api/apartments/:id` | `listings:edit`: update an apartment by ID |
 | `DELETE` | `/api/apartments/:id` | `listings:edit`: delete an apartment by ID |
 
-Bookings have their own tables under [Bookings](#bookings).
+Bookings and cars have their own tables under [Bookings](#bookings) and [Cars](#cars).
 
 ## Signing in
 
@@ -323,7 +323,67 @@ Refunds are recorded with the status `pending`. The money isn't sent back automa
 
 ### Booking rules
 
-The dashboard can change all of these: `checkInTime`, `checkOutTime`, `guideHoursBefore`, `minStay`, `maxStay`, `maxDaysAhead`, `paymentMinutes`, `serviceFee`, `freeCancelHours`, `lateCancelNights`, `autoRefund`, `changeHours`, `extendUntilTime` and `autoApproveExtensions`. The defaults come from the "Times and rules" page. An apartment's own check-in guide times win over the general ones.
+The dashboard can change all of these: `checkInTime`, `checkOutTime`, `guideHoursBefore`, `minStay`, `maxStay`, `maxDaysAhead`, `paymentMinutes`, `serviceFee`, `freeCancelHours`, `lateCancelNights`, `autoRefund`, `changeHours`, `extendUntilTime` and `autoApproveExtensions`, and for cars `carMinDays`, `carHoursFrom`, `carHoursTo` (`00:00` is midnight), `airportFee`, `driverDetailsHours`, `carFreeCancelHours` and `carLateCancelDays`. The defaults come from the "Times and rules" page. An apartment's own check-in guide times win over the general ones.
+
+## Cars
+
+Each car in the fleet is one real car, so it can have one rental at a time. Send pick-up and drop-off as the time on a clock in Cairo, such as `2026-12-24T10:00`. Answers contain full timestamps.
+
+A rental is priced per started day of 24 hours. The airport fee is added once when the car is delivered to or left at the airport.
+
+### App
+
+| Method | Endpoint | Description |
+| --- | --- | --- |
+| `GET` | `/api/car-types` | Types for the filter: sedan, SUV |
+| `GET` | `/api/cars?typeId=&service=&pickUp=&dropOff=` | Cars. With both times, only the cars that are free |
+| `GET` | `/api/cars/:id` | One car |
+| `GET` | `/api/cars/:id/availability` | Periods when the car is taken |
+| `GET` | `/api/cars/:id/quote?service=&pickUp=&dropOff=&airport=true` | Price a rental |
+| `POST` | `/api/car-bookings` | Guest: book a car |
+| `GET` | `/api/car-bookings?tab=upcoming` | Guest: `upcoming`, `past` or `cancelled` |
+| `GET` | `/api/car-bookings/:id` | Guest: one booking |
+| `GET` | `/api/car-bookings/:id/cancellation` | Guest: the fee and refund if they cancel now |
+| `POST` | `/api/car-bookings/:id/cancel` | Guest: cancel an unpaid booking at once, or ask to cancel a paid one (`202`) |
+
+```json
+{
+  "carId": "CAR_ID",
+  "service": "with_driver",
+  "pickUp": "2026-12-24T10:00",
+  "dropOff": "2026-12-27T10:00",
+  "from": { "type": "apartment" },
+  "to": { "type": "airport", "text": "Cairo International Airport · Terminal 3" },
+  "apartmentBookingId": "BOOKING_ID"
+}
+```
+
+- `service` is `with_driver` or `self_drive`. Self-drive also needs `"hasLicence": true`.
+- A place is `apartment`, `airport` or `address`. `apartment` uses the linked apartment booking, which must be confirmed. The other two need `text`.
+- The driver's name and phone and the plate are `null` until `detailsAvailableAt`, 2 hours before pick-up by default.
+
+### Dashboard
+
+| Method | Endpoint | Description |
+| --- | --- | --- |
+| `GET` | `/api/cars/manage` | The fleet, with this month's bookings and cars that are out now |
+| `POST`, `PUT`, `DELETE` | `/api/cars`, `/api/cars/:id` | `listings:edit`: manage cars |
+| `GET`, `POST` | `/api/cars/:id/blocks` | Read or block dates: `{ from, to, reason }`, where `to` is the first free day |
+| `DELETE` | `/api/cars/:id/blocks/:blockId` | Free blocked dates |
+| `GET`, `POST`, `PUT`, `DELETE` | `/api/car-types/manage`, `/api/car-types` | `listings:edit`: manage car types |
+| `GET`, `POST`, `PUT`, `DELETE` | `/api/drivers` | Manage drivers |
+| `GET`, `POST` | `/api/car-bookings/manage` | List and search bookings, or add one from a phone call |
+| `GET` | `/api/car-bookings/manage/:id` | Full booking |
+| `POST` | `/api/car-bookings/manage/:id/confirm-payment` | Record a payment |
+| `GET` | `/api/car-bookings/manage/:id/drivers` | Drivers, and who is free for this trip |
+| `PUT` | `/api/car-bookings/manage/:id/driver` | Assign: `{ driverId, plate, sendDetailsAutomatically }` |
+| `POST` | `/api/car-bookings/manage/:id/send-driver` | Show the driver to the guest now |
+| `POST` | `/api/car-bookings/manage/:id/cancel` | Cancel, or approve a guest's request. A paid booking needs `refunds:approve` |
+| `POST` | `/api/car-bookings/manage/:id/decline-cancellation` | Decline a guest's request, with a `reason` |
+
+The list's tabs are `all`, `awaiting_payment`, `needs_driver`, `confirmed`, `in_progress`, `completed`, `cancel_requested` and `cancelled`.
+
+A block's `reason` is `maintenance`, `outside_booking` or `other`.
 
 ## Project scripts
 

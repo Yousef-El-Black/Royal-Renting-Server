@@ -22,6 +22,13 @@ const rulesBody = z
     changeHours: count(0, 720),
     extendUntilTime: time,
     autoApproveExtensions: z.boolean(),
+    carMinDays: count(1, 365),
+    carHoursFrom: time,
+    carHoursTo: time,
+    airportFee: count(0, 1_000_000),
+    driverDetailsHours: count(0, 168),
+    carFreeCancelHours: count(0, 720),
+    carLateCancelDays: count(0, 365),
   })
   .partial();
 

@@ -2,6 +2,7 @@ import { Request } from "express";
 import mongoose, { Types } from "mongoose";
 import sharp from "sharp";
 import ApartmentsModel from "../models/apartments.model";
+import CarsModel from "../models/cars.model";
 import PreferencesModel from "../models/preferences.model";
 import { HttpError } from "./httpError";
 
@@ -51,6 +52,7 @@ export const deleteUnusedImages = async (ids: Types.ObjectId[]) => {
   for (const id of ids) {
     const used =
       (await ApartmentsModel.exists({ "photos.imageId": id })) ||
+      (await CarsModel.exists({ photoIds: id })) ||
       (await PreferencesModel.exists({
         "onboarding.image": { $regex: String(id) },
       }));

@@ -7,6 +7,10 @@ import authRouter from "./routes/auth.routes";
 import bookingRulesRouter from "./routes/bookingRules.routes";
 import bookingsRouter from "./routes/bookings.routes";
 import calendarRouter from "./routes/calendar.routes";
+import carBookingsRouter from "./routes/carBookings.routes";
+import carsRouter from "./routes/cars.routes";
+import carTypesRouter from "./routes/carTypes.routes";
+import driversRouter from "./routes/drivers.routes";
 import guestsRouter from "./routes/guests.routes";
 import imagesRouter from "./routes/images.routes";
 import staffRouter from "./routes/staff.routes";
@@ -34,5 +38,13 @@ mainRouter.use("/bookings", bookingsRouter);
 mainRouter.use("/calendar", calendarRouter);
 
 mainRouter.use("/booking-rules", bookingRulesRouter);
+
+mainRouter.use("/cars", carsRouter);
+
+mainRouter.use("/car-types", carTypesRouter);
+
+mainRouter.use("/car-bookings", carBookingsRouter);
+
+mainRouter.use("/drivers", driversRouter);
 
 export default mainRouter;
