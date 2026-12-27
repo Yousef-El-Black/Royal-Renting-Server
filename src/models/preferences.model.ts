@@ -10,6 +10,8 @@ const PreferencesSchema: Schema = new Schema(
           image: String,
           title: String,
           desc: String,
+          visible: { type: Boolean, default: true },
+          sortOrder: { type: Number, default: 0 },
         },
       ],
     },

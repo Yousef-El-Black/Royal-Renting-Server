@@ -1,0 +1,90 @@
+import { Request } from "express";
+import AmenitiesModel from "../models/amenities.model";
+import { Apartment } from "../models/apartments.model";
+import AreasModel from "../models/areas.model";
+import { approximate } from "./apartmentSearch";
+import { imageUrl } from "./images";
+import { requestLanguage } from "./locale";
+
+const photosWithUrls = (req: Request, apartment: Apartment) =>
+  apartment.photos.map(({ imageId, room, caption }) => ({
+    imageId,
+    url: imageUrl(req, imageId),
+    room,
+    caption,
+  }));
+
+// What guests see: never the address, exact position or Wi-Fi details.
+export const toGuestView = async (req: Request, apartments: Apartment[]) => {
+  const lang = requestLanguage(req);
+  const [areas, amenities] = await Promise.all([
+    AreasModel.find({ _id: { $in: apartments.map((a) => a.areaId) } }),
+    AmenitiesModel.find({
+      _id: { $in: apartments.flatMap((a) => a.amenityIds) },
+      visible: true,
+    }).sort({ sortOrder: 1, _id: 1 }),
+  ]);
+  const areaById = new Map(areas.map((area) => [area.id, area]));
+
+  return apartments.map((apartment) => {
+    const area = areaById.get(String(apartment.areaId));
+    const text =
+      apartment.details.find((item) => item.lang === lang) ??
+      apartment.details[0];
+    const amenityIds = new Set(apartment.amenityIds.map(String));
+    return {
+      _id: apartment._id,
+      title: text?.title ?? "",
+      about: text?.about ?? "",
+      rules: text?.rules ?? [],
+      details: apartment.details.map(({ lang, title, about, rules }) => ({
+        lang,
+        title,
+        about,
+        rules,
+      })),
+      location: area
+        ? {
+            areaId: area._id,
+            name: area.name?.[lang],
+            city: area.city?.[lang],
+          }
+        : null,
+      latitude: approximate(apartment.latitude),
+      longitude: approximate(apartment.longitude),
+      area: apartment.area,
+      guestCapacity: apartment.guestCapacity,
+      baths: apartment.baths,
+      bedrooms: apartment.bedrooms,
+      price: apartment.price,
+      weekendPrice: apartment.weekendPrice ?? null,
+      weekendNights: apartment.weekendNights,
+      minStay: apartment.minStay,
+      photos: photosWithUrls(req, apartment).map((photo) => ({
+        ...photo,
+        caption: photo.caption?.[lang] ?? "",
+      })),
+      amenities: amenities
+        .filter((amenity) => amenityIds.has(amenity.id))
+        .map((amenity) => ({
+          _id: amenity._id,
+          name: amenity.name?.[lang],
+          icon: amenity.icon,
+        })),
+      rating: {
+        average: apartment.ratingAverage,
+        count: apartment.ratingCount,
+      },
+      checkInTime: apartment.checkInGuide?.checkInTime,
+      checkOutTime: apartment.checkInGuide?.checkOutTime,
+      featured: apartment.featured,
+      guestFavourite: apartment.guestFavourite,
+      bookingsPaused: apartment.bookingsPaused,
+    };
+  });
+};
+
+export const toStaffView = (req: Request, apartment: Apartment) => ({
+  ...apartment.toObject(),
+  photos: photosWithUrls(req, apartment),
+});

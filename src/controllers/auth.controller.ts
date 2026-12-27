@@ -5,11 +5,9 @@ import { ROLE_PERMISSIONS } from "../config/roles";
 import GuestsModel, { Guest } from "../models/guests.model";
 import StaffModel, { Staff } from "../models/staff.model";
 import { hashToken } from "../utils/crypto";
-import {
-  sendPasswordReset,
-  sendSignInCode,
-} from "../utils/email";
+import { sendPasswordReset, sendSignInCode } from "../utils/email";
 import { HttpError } from "../utils/httpError";
+import { requestLanguage } from "../utils/locale";
 import {
   LONG_SESSION_SECONDS,
   SHORT_SESSION_SECONDS,
@@ -41,9 +39,6 @@ const newPassword = z
   .min(10, "Use at least 10 characters")
   .refine((value) => Buffer.byteLength(value) <= 72, "Password is too long");
 const refreshBody = z.object({ refreshToken: z.string().min(1) });
-
-const requestLanguage = (req: Request) =>
-  req.get("X-Locale")?.trim().toLowerCase().startsWith("ar") ? "ar" : "en";
 
 export const toGuestResponse = (guest: Guest) => ({
   id: guest.id,

@@ -81,6 +81,16 @@ When testing from a phone or emulator, replace `localhost` with an address that 
 | `GET` | `/api/preferences/onboarding` | Retrieve the onboarding items |
 | `GET` | `/api/preferences/onboarding/:lang` | Retrieve an onboarding item by language |
 | `DELETE` | `/api/preferences/onboarding/:id` | `content:edit`: delete one onboarding item by its subdocument ID |
+| `PUT` | `/api/preferences/onboarding/:id` | `content:edit`: change a screen's text, image, order or visibility |
+| `GET` | `/api/apartments/search` | Search with filters, order, pages and total |
+| `GET` | `/api/apartments/:id/quote` | Price a stay for chosen dates |
+| `GET` | `/api/apartments/manage`, `/api/apartments/manage/:id` | `listings:edit`: full data, including hidden apartments |
+| `PUT` | `/api/apartments/order` | `listings:edit`: save the order in the app (`{ "ids": [] }`) |
+| `GET` | `/api/areas`, `/api/amenities` | Lists for the app's search and filters |
+| `GET` | `/api/areas/manage`, `/api/amenities/manage` | `listings:edit`: full lists, including hidden items |
+| `POST`, `PUT`, `DELETE` | `/api/areas`, `/api/amenities` | `listings:edit`: manage the lists |
+| `POST` | `/api/images` | `content:edit`: upload a photo in the `image` field, up to 10 MB |
+| `GET` | `/api/images/:id` | A photo, as WebP |
 | `POST` | `/api/apartments` | `listings:edit`: create an apartment |
 | `GET` | `/api/apartments` | Retrieve all apartments |
 | `GET` | `/api/apartments/page?page=1` | Retrieve apartments 10 per page |
@@ -159,7 +169,7 @@ The response status is `201 Created` when a preferences document is created and 
 GET /api/preferences/onboarding
 ```
 
-Returns the onboarding items array. If no preferences document exists, the API responds with `404 Not Found`.
+Returns every onboarding item, for the dashboard. `GET /api/preferences/onboarding?lang=en` returns the visible screens of one language in order, for the app. If no preferences document exists, the API responds with `404 Not Found`.
 
 ### Delete an onboarding item
 
@@ -182,95 +192,80 @@ If no onboarding item has that ID, the API responds with `404 Not Found`.
 
 ## Apartments
 
-Create an apartment with a localized details object:
+Guests get texts in the language of `X-Locale` (`ar` or `en`). They never get the address, the exact position (it is rounded to about 1 km) or the Wi-Fi details. Staff read those from `/api/apartments/manage`.
+
+### Create or update an apartment
 
 ```http
 POST /api/apartments
 Authorization: Bearer <accessToken>
 Content-Type: application/json
-X-Locale: en
 ```
 
 ```json
 {
-  "longitude": 31.2357,
-  "latitude": 30.0444,
-  "reviews": [],
-  "area": 120,
+  "longitude": 31.4322,
+  "latitude": 30.0187,
+  "areaId": "AREA_ID",
+  "area": 140,
   "guestCapacity": 4,
   "baths": 2,
-  "bedrooms": 3,
-  "price": 250,
-  "details": {
-    "title": "Downtown apartment",
-    "about": "A furnished apartment near the city center.",
-    "address": "Cairo, Egypt",
-    "amenities": ["Wi-Fi", "Air conditioning"],
-    "rules": ["No smoking"]
-  }
+  "bedrooms": 2,
+  "price": 3900,
+  "weekendPrice": 4500,
+  "weekendNights": [5, 6],
+  "minStay": 1,
+  "seasonalPrices": [
+    { "name": "New Year", "from": "2026-12-30", "to": "2027-01-02", "price": 5500 }
+  ],
+  "photos": [
+    { "imageId": "IMAGE_ID", "room": "living_room", "caption": { "ar": "", "en": "Main living room" } }
+  ],
+  "amenityIds": ["AMENITY_ID"],
+  "details": [
+    { "lang": "en", "title": "Olive Suite", "about": "...", "address": "Building 31", "rules": ["No smoking"] },
+    { "lang": "ar", "title": "جناح أوليف" }
+  ],
+  "checkInGuide": { "wifiName": "RoyalRent_31", "wifiPassword": "..." },
+  "visible": true,
+  "featured": false,
+  "guestFavourite": false,
+  "bookingsPaused": false
 }
 ```
 
-The optional `X-Locale` header defaults to `en`. It determines the `lang` stored in the apartment details object.
+- `area` is the size in m²; `areaId` is the neighbourhood.
+- Required: `longitude`, `latitude`, `area`, `guestCapacity`, `baths`, `bedrooms`, `price` and `details` with an address.
+- `details` can also be one object, saved in the language of `X-Locale`.
+- Upload photos first with `POST /api/images`. The first photo is the cover, `room` is `living_room`, `bedroom`, `kitchen`, `bathroom` or `other`.
+- `weekendNights` counts from Sunday = 0, so `[5, 6]` is Friday and Saturday. Seasonal dates include the first and last night, and seasons can't overlap.
+- `PUT /api/apartments/:id` accepts the same fields and changes only those that are sent. Lists such as `photos` are replaced as a whole.
 
-Example success response:
-
-```json
-{
-  "message": "Apartment created successfully",
-  "apartment": {
-    "_id": "APARTMENT_ID",
-    "longitude": 31.2357,
-    "latitude": 30.0444,
-    "area": 120,
-    "guestCapacity": 4,
-    "baths": 2,
-    "bedrooms": 3,
-    "price": 250,
-    "details": [
-      {
-        "lang": "en",
-        "title": "Downtown apartment",
-        "address": "Cairo, Egypt"
-      }
-    ]
-  }
-}
-```
-
-### List and paginate apartments
+### Search
 
 ```http
-GET /api/apartments
-GET /api/apartments/page?page=2
+GET /api/apartments/search?areaId=...&guests=2&minPrice=1500&maxPrice=6000&bedrooms=2&amenities=ID1,ID2&sort=price_asc&page=1&limit=10
 ```
 
-Pagination returns 10 apartments per page. If `page` is omitted or is not a positive integer, the API starts at page 1.
-
-### Filter apartments
-
-```http
-GET /api/apartments/filter?minPrice=100&maxPrice=300&minArea=80&maxArea=150
-```
-
-Supported query parameters:
-
-| Parameter | Filter |
+| Parameter | Meaning |
 | --- | --- |
-| `minPrice` | Minimum apartment price, inclusive |
-| `maxPrice` | Maximum apartment price, inclusive |
-| `minArea` | Minimum apartment area, inclusive |
-| `maxArea` | Maximum apartment area, inclusive |
+| `q` | Text in the apartment, area or city name |
+| `areaId`, `amenities` | Area, and amenities that must all be present |
+| `minPrice`, `maxPrice` | Normal night price |
+| `minArea`, `maxArea` | Size in m² |
+| `bedrooms` | Exact number; `4` means 4 or more |
+| `guests`, `minRating`, `featured` | Capacity, rating, and `true` for "Top picks" |
+| `sort` | `recommended`, `price_asc`, `price_desc`, `rating`, or `nearest` with `lat` and `lng` |
 
-### Get or delete an apartment
+Returns `{ total, page, pages, apartments }`. `GET /api/apartments` and `/filter` accept the same filters and return a plain list, and `/page?page=2` returns 10 apartments per page.
+
+### Price a stay
 
 ```http
-GET /api/apartments/:id
-DELETE /api/apartments/:id
-Authorization: Bearer <accessToken>
+GET /api/apartments/:id/quote?checkIn=2026-12-24&checkOut=2026-12-27&guests=2
 ```
 
-If no apartment matches the supplied ID, the API responds with `404 Not Found`.
+Returns the price of each night and the `total`. It checks the minimum stay, the capacity and paused bookings, but not yet whether the dates are free.
 
 ## Project scripts
 

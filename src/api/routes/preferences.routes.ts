@@ -4,6 +4,7 @@ import {
   deleteOnboardingPreferencesController,
   getOnboardingPreferencesController,
   getOnboardingPreferencesByLangController,
+  updateOnboardingPreferencesController,
 } from "../../controllers/preferences.controller";
 import { requireStaff } from "../../middleware/auth";
 
@@ -22,6 +23,12 @@ preferencesRouter.get("/onboarding", getOnboardingPreferencesController);
 preferencesRouter.get(
   "/onboarding/:lang",
   getOnboardingPreferencesByLangController,
+);
+
+preferencesRouter.put(
+  "/onboarding/:id",
+  canEdit,
+  updateOnboardingPreferencesController,
 );
 
 preferencesRouter.delete(

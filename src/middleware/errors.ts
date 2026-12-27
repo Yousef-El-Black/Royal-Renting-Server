@@ -1,4 +1,5 @@
 import { ErrorRequestHandler, RequestHandler } from "express";
+import { MulterError } from "multer";
 import { ZodError } from "zod";
 import { HttpError } from "../utils/httpError";
 
@@ -19,6 +20,15 @@ export const errorHandler: ErrorRequestHandler = (err, _req, res, next) => {
         field: issue.path.join("."),
         message: issue.message,
       })),
+    });
+    return;
+  }
+  if (err instanceof MulterError) {
+    const tooLarge = err.code === "LIMIT_FILE_SIZE";
+    res.status(tooLarge ? 413 : 400).json({
+      message: tooLarge
+        ? "The photo must be 10 MB or smaller"
+        : 'Send one photo in the "image" field',
     });
     return;
   }
