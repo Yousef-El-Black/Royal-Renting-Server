@@ -28,6 +28,7 @@ import {
 } from "../utils/bookingViews";
 import { HttpError } from "../utils/httpError";
 import { releaseNights } from "../utils/nights";
+import { notifyStay } from "../utils/notifications";
 import { objectId } from "../utils/objectId";
 import { todayInCairo } from "../utils/pricing";
 import { changeBody } from "./bookings.controller";
@@ -384,7 +385,7 @@ export const declineChangeController = async (req: Request, res: Response) => {
   const { reason } = z
     .object({ reason: text(500).min(1, "Tell the guest why") })
     .parse(req.body);
-  const { request } = await findChange(req);
+  const { request, booking } = await findChange(req);
   const declined = await ChangeRequestsModel.findOneAndUpdate(
     { _id: request._id, status: "pending" },
     {
@@ -400,6 +401,10 @@ export const declineChangeController = async (req: Request, res: Response) => {
   );
   if (!declined) throw new HttpError(409, "This request was already decided");
   await releaseNights(declined._id);
+  await notifyStay("request_declined", booking, {
+    event: declined.id,
+    values: () => ({ Reason: reason }),
+  });
   res.json(toChangeView(declined));
 };
 

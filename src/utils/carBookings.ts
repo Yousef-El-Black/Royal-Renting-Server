@@ -10,6 +10,7 @@ import { Driver } from "../models/drivers.model";
 import { departureTime } from "./bookings";
 import { LocalTime, PlaceInput } from "./carInput";
 import { HttpError } from "./httpError";
+import { formatMoney, notifyRental } from "./notifications";
 import { addDays, cairoDay, todayInCairo } from "./pricing";
 import { release, reserve } from "./schedules";
 
@@ -240,6 +241,10 @@ export const confirmCarBooking = async (
     throw new HttpError(409, "This booking was cancelled");
   }
   await reserve(booking.carId, booking._id, period(booking), CAR_BUSY);
+  await notifyRental("car_confirmed", current);
+  await notifyRental("payment_received", current, {
+    values: (language) => ({ Amount: formatMoney(payment.amount, language) }),
+  });
   return current;
 };
 
@@ -298,6 +303,11 @@ export const cancelCarBooking = async (
   }
   await release(cancelled.carId, cancelled._id);
   if (cancelled.driverId) await release(cancelled.driverId, cancelled._id);
+  if (booking.amountPaid > 0) {
+    await notifyRental("booking_cancelled", cancelled, {
+      values: (language) => ({ Amount: formatMoney(refund, language) }),
+    });
+  }
   return cancelled;
 };
 

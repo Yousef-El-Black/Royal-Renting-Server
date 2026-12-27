@@ -16,6 +16,14 @@ export const profileBody = z
     nationality: z.string().trim().max(60),
     language: z.enum(["ar", "en"]),
     offersOptIn: z.boolean(),
+    notifications: z
+      .object({
+        bookingUpdates: z.boolean(),
+        checkInReminder: z.boolean(),
+        checkInGuide: z.boolean(),
+        email: z.boolean(),
+      })
+      .partial(),
   })
   .partial();
 
@@ -30,7 +38,12 @@ export const updateMyProfileController = async (
   res: Response,
 ) => {
   const guest = req.guest!;
-  guest.set(profileBody.parse(req.body));
+  const { notifications, ...profile } = profileBody.parse(req.body);
+  guest.set(profile);
+  // One switch at a time, without resetting the others.
+  for (const [name, on] of Object.entries(notifications ?? {})) {
+    guest.set(`notifications.${name}`, on);
+  }
   await guest.save();
   res.json(toGuestResponse(guest));
 };
