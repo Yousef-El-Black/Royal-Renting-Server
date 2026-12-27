@@ -5,10 +5,17 @@ import {
   getOnboardingPreferencesController,
   getOnboardingPreferencesByLangController,
 } from "../../controllers/preferences.controller";
+import { requireStaff } from "../../middleware/auth";
 
 const preferencesRouter: IRouter = Router();
 
-preferencesRouter.post("/onboarding", createOnboardingPreferencesController);
+const canEdit = requireStaff("content:edit");
+
+preferencesRouter.post(
+  "/onboarding",
+  canEdit,
+  createOnboardingPreferencesController,
+);
 
 preferencesRouter.get("/onboarding", getOnboardingPreferencesController);
 
@@ -19,6 +26,7 @@ preferencesRouter.get(
 
 preferencesRouter.delete(
   "/onboarding/:id",
+  canEdit,
   deleteOnboardingPreferencesController,
 );
 

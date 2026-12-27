@@ -8,10 +8,13 @@ import {
   getApartmentsByPageController,
   updateApartmentController,
 } from "../../controllers/apartments.controller";
+import { requireStaff } from "../../middleware/auth";
 
 const apartmentsRouter: IRouter = Router();
 
-apartmentsRouter.post("/", createApartmentController);
+const canEdit = requireStaff("listings:edit");
+
+apartmentsRouter.post("/", canEdit, createApartmentController);
 
 apartmentsRouter.get("/", getAllApartmentsController);
 
@@ -21,8 +24,8 @@ apartmentsRouter.get("/filter", getApartmentByFilterController);
 
 apartmentsRouter.get("/:id", getApartmentByIdController);
 
-apartmentsRouter.delete("/:id", deleteApartmentController);
+apartmentsRouter.delete("/:id", canEdit, deleteApartmentController);
 
-apartmentsRouter.put("/:id", updateApartmentController);
+apartmentsRouter.put("/:id", canEdit, updateApartmentController);
 
 export default apartmentsRouter;

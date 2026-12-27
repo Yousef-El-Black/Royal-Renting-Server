@@ -1,6 +1,6 @@
 # Royal Renting Server
 
-An Express and TypeScript API for managing Royal Renting preferences. The API supports adding and retrieving onboarding items, and deleting an individual item by its subdocument ID.
+An Express and TypeScript API for the Royal Rent app and its dashboard: guest and staff sign-in, onboarding screens and apartments.
 
 ## Requirements
 
@@ -15,12 +15,22 @@ Install dependencies:
 npm install
 ```
 
-Set environment variables in a `.env` file or in your shell:
+Copy `.env.example` to `.env` and fill it in. `.env` is ignored by Git and must never be committed.
 
 | Variable | Description | Default |
 | --- | --- | --- |
 | `PORT` | HTTP port for the API | `3000` |
 | `DB_URI` | MongoDB connection URI | `mongodb://localhost:27017/myapp` |
+| `JWT_SECRET` | Long random secret that signs sessions. **Required**, the server doesn't start without it | none |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` | Account that sends emails. Without a host, emails are printed to the console in development and refused when `NODE_ENV=production` | port `587` |
+| `EMAIL_FROM` | Sender of the emails | `Royal Rent <no-reply@localhost>` |
+| `STAFF_PASSWORD_URL` | Dashboard page where staff choose a password; `?token=` is added to it | `http://localhost:5173/set-password` |
+
+Create the first system admin, then follow the printed instructions to choose a password:
+
+```bash
+npm run create-admin -- admin@example.com "Admin name"
+```
 
 Start the development server:
 
@@ -52,21 +62,61 @@ When testing from a phone or emulator, replace `localhost` with an address that 
 | Method | Endpoint | Description |
 | --- | --- | --- |
 | `GET` | `/` | Root greeting (`Hello, World!`) |
-| `POST` | `/api/preferences/onboarding` | Add an onboarding item |
+| `POST` | `/api/auth/guest/code` | Email a 4-digit code to a guest |
+| `POST` | `/api/auth/guest/verify` | Sign a guest in with the code |
+| `POST` | `/api/auth/staff/login` | Check a staff password and email a 6-digit code |
+| `POST` | `/api/auth/staff/verify` | Finish staff sign-in with the code |
+| `POST` | `/api/auth/staff/forgot-password` | Email a password reset link |
+| `POST` | `/api/auth/staff/set-password` | Accept an invitation or reset a password |
+| `POST` | `/api/auth/refresh` | Get new tokens |
+| `POST` | `/api/auth/logout` | End the session |
+| `GET`, `PATCH` | `/api/guests/me` | Guest: read or update the profile |
+| `GET` | `/api/staff/me` | Staff: read my account and permissions |
+| `GET` | `/api/staff`, `/api/staff/roles` | `settings:manage`: list the team or the roles |
+| `POST` | `/api/staff` | `settings:manage`: invite a member |
+| `POST` | `/api/staff/:id/invite` | `settings:manage`: send the invitation again |
+| `PATCH` | `/api/staff/:id` | `settings:manage`: change name, role or status |
+| `POST` | `/api/preferences/onboarding` | `content:edit`: add an onboarding item |
 | `GET` | `/api/preferences/onboarding` | Retrieve the onboarding items |
 | `GET` | `/api/preferences/onboarding/:lang` | Retrieve an onboarding item by language |
-| `DELETE` | `/api/preferences/onboarding/:id` | Delete one onboarding item by its subdocument ID |
-| `POST` | `/api/apartments` | Create an apartment |
+| `DELETE` | `/api/preferences/onboarding/:id` | `content:edit`: delete one onboarding item by its subdocument ID |
+| `POST` | `/api/apartments` | `listings:edit`: create an apartment |
 | `GET` | `/api/apartments` | Retrieve all apartments |
 | `GET` | `/api/apartments/page?page=1` | Retrieve apartments 10 per page |
 | `GET` | `/api/apartments/filter` | Filter apartments by price and area |
 | `GET` | `/api/apartments/:id` | Retrieve an apartment by ID |
-| `DELETE` | `/api/apartments/:id` | Delete an apartment by ID |
+| `PUT` | `/api/apartments/:id` | `listings:edit`: update an apartment by ID |
+| `DELETE` | `/api/apartments/:id` | `listings:edit`: delete an apartment by ID |
+
+## Signing in
+
+Protected endpoints need `Authorization: Bearer <accessToken>`. An access token lasts 15 minutes. Before it expires, send the refresh token to `/api/auth/refresh` and store **both** tokens from the answer, because each refresh token works once.
+
+### Guest
+
+```http
+POST /api/auth/guest/code      { "email": "name@email.com" }
+POST /api/auth/guest/verify    { "email": "name@email.com", "code": "4719" }
+```
+
+`X-Locale: ar` sends the email in Arabic. A code lasts 10 minutes, allows 5 attempts, and can be sent again after 45 seconds, up to 10 times a day. A `429` answer to `/guest/code` includes `retryAfterSeconds` when one of these limits is hit. A wrong code returns `400` with `attemptsLeft`.
+
+`verify` returns `accessToken`, `refreshToken`, `expiresInSeconds` and `guest`. When `guest.profileComplete` is `false`, show the "One last step" screen and save it with `PATCH /api/guests/me` (`fullName`, `phone`, `nationality`, `language`, `offersOptIn`).
+
+### Staff
+
+```http
+POST /api/auth/staff/login     { "email": "...", "password": "...", "remember": true }
+POST /api/auth/staff/verify    { "challengeToken": "...", "code": "471902" }
+```
+
+`remember` keeps the session for 30 days without use instead of 12 hours. Permissions by role are in `src/config/roles.ts`, and match the "Team and permissions" page.
 
 ### Add an onboarding item
 
 ```http
 POST /api/preferences/onboarding
+Authorization: Bearer <accessToken>
 Content-Type: application/json
 X-Locale: fr
 ```
@@ -114,6 +164,7 @@ Returns the onboarding items array. If no preferences document exists, the API r
 
 ```http
 DELETE /api/preferences/onboarding/:id
+Authorization: Bearer <accessToken>
 ```
 
 Replace `:id` with the onboarding item's `_id` from the POST response (not the preferences document's `_id`). Only the matching array item is removed; the preferences document and other onboarding items are retained.
@@ -134,6 +185,7 @@ Create an apartment with a localized details object:
 
 ```http
 POST /api/apartments
+Authorization: Bearer <accessToken>
 Content-Type: application/json
 X-Locale: en
 ```
@@ -214,6 +266,7 @@ Supported query parameters:
 ```http
 GET /api/apartments/:id
 DELETE /api/apartments/:id
+Authorization: Bearer <accessToken>
 ```
 
 If no apartment matches the supplied ID, the API responds with `404 Not Found`.
@@ -225,4 +278,5 @@ If no apartment matches the supplied ID, the API responds with `404 Not Found`.
 | `npm run dev` | Run the TypeScript server with Nodemon |
 | `npm run build` | Compile TypeScript into `dist/` |
 | `npm run start` | Run the compiled server from `dist/` |
-| `npm test` | Run the automated test suite |
+| `npm run create-admin` | Create the first system admin |
+| `npm test` | Run the automated test suite. The first run downloads MongoDB for the tests |

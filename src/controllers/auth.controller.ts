@@ -1,0 +1,243 @@
+import bcrypt from "bcrypt";
+import { Request, Response } from "express";
+import { z } from "zod";
+import { ROLE_PERMISSIONS } from "../config/roles";
+import GuestsModel, { Guest } from "../models/guests.model";
+import StaffModel, { Staff } from "../models/staff.model";
+import { hashToken } from "../utils/crypto";
+import {
+  sendPasswordReset,
+  sendSignInCode,
+} from "../utils/email";
+import { HttpError } from "../utils/httpError";
+import {
+  LONG_SESSION_SECONDS,
+  SHORT_SESSION_SECONDS,
+  endAllSessions,
+  endSession,
+  readToken,
+  refreshSession,
+  signChallenge,
+  startSession,
+} from "../utils/sessions";
+import {
+  CODE_TTL_SECONDS,
+  RESEND_AFTER_SECONDS,
+  issueCode,
+  releaseCode,
+  verifyCode,
+} from "../utils/signInCodes";
+import { RESET_TTL_SECONDS, createPasswordToken } from "../utils/staffPasswords";
+
+const GUEST_CODE_DIGITS = 4;
+const STAFF_CODE_DIGITS = 6;
+
+const email = z.string().trim().toLowerCase().pipe(z.email());
+const code = (digits: number) =>
+  z.string().regex(new RegExp(`^\\d{${digits}}$`), `Enter ${digits} digits`);
+// bcrypt ignores everything after 72 bytes.
+const newPassword = z
+  .string()
+  .min(10, "Use at least 10 characters")
+  .refine((value) => Buffer.byteLength(value) <= 72, "Password is too long");
+const refreshBody = z.object({ refreshToken: z.string().min(1) });
+
+const requestLanguage = (req: Request) =>
+  req.get("X-Locale")?.trim().toLowerCase().startsWith("ar") ? "ar" : "en";
+
+export const toGuestResponse = (guest: Guest) => ({
+  id: guest.id,
+  email: guest.email,
+  fullName: guest.fullName,
+  phone: guest.phone,
+  nationality: guest.nationality,
+  language: guest.language,
+  offersOptIn: guest.offersOptIn,
+  // The app shows "One last step" until the guest has a name.
+  profileComplete: Boolean(guest.fullName),
+});
+
+export const toStaffResponse = (staff: Staff) => ({
+  id: staff.id,
+  name: staff.name,
+  email: staff.email,
+  role: staff.role,
+  permissions: ROLE_PERMISSIONS[staff.role],
+  status: staff.status,
+  lastSignInAt: staff.lastSignInAt ?? null,
+});
+
+const sendCode = async (
+  key: string,
+  to: string,
+  digits: number,
+  language: "ar" | "en",
+) => {
+  const newCode = await issueCode(key, digits);
+  try {
+    await sendSignInCode(to, newCode, language);
+  } catch (err) {
+    await releaseCode(key);
+    throw err;
+  }
+  return {
+    message: "Code sent",
+    expiresInSeconds: CODE_TTL_SECONDS,
+    resendAfterSeconds: RESEND_AFTER_SECONDS,
+  };
+};
+
+// Guest: Send Code to Email Controller
+export const requestGuestCodeController = async (
+  req: Request,
+  res: Response,
+) => {
+  const body = z.object({ email }).parse(req.body);
+  res.json(
+    await sendCode(
+      `guest:${body.email}`,
+      body.email,
+      GUEST_CODE_DIGITS,
+      requestLanguage(req),
+    ),
+  );
+};
+
+// Guest: Verify Code Controller (creates the account on the first sign-in)
+export const verifyGuestCodeController = async (
+  req: Request,
+  res: Response,
+) => {
+  const body = z
+    .object({ email, code: code(GUEST_CODE_DIGITS) })
+    .parse(req.body);
+  await verifyCode(`guest:${body.email}`, body.code);
+  const guest = await GuestsModel.findOneAndUpdate(
+    { email: body.email },
+    {
+      $set: { lastSeenAt: new Date() },
+      $setOnInsert: { language: requestLanguage(req) },
+    },
+    { upsert: true, returnDocument: "after", setDefaultsOnInsert: true },
+  );
+  if (guest.status === "blocked") {
+    throw new HttpError(403, "This account is blocked");
+  }
+  const tokens = await startSession("guest", guest._id, LONG_SESSION_SECONDS);
+  res.json({ ...tokens, guest: toGuestResponse(guest) });
+};
+
+// Compared against when the email is unknown, so both cases take the same time.
+const unusedHash = bcrypt.hash("no account uses this password", 12);
+
+// Staff: Password Controller (first step, then a code is emailed)
+export const staffLoginController = async (req: Request, res: Response) => {
+  const body = z
+    .object({
+      email,
+      password: z.string().min(1),
+      remember: z.boolean().default(false),
+    })
+    .parse(req.body);
+  const staff = await StaffModel.findOne({ email: body.email }).select(
+    "+passwordHash",
+  );
+  const matches = await bcrypt.compare(
+    body.password,
+    staff?.passwordHash || (await unusedHash),
+  );
+  if (!staff?.passwordHash || !matches || staff.status !== "active") {
+    throw new HttpError(401, "Incorrect email or password");
+  }
+  const sent = await sendCode(
+    `staff:${staff.id}`,
+    staff.email,
+    STAFF_CODE_DIGITS,
+    requestLanguage(req),
+  );
+  res.json({ ...sent, challengeToken: signChallenge(staff.id, body.remember) });
+};
+
+// Staff: Verify Code Controller (second step)
+export const verifyStaffCodeController = async (
+  req: Request,
+  res: Response,
+) => {
+  const body = z
+    .object({ challengeToken: z.string().min(1), code: code(STAFF_CODE_DIGITS) })
+    .parse(req.body);
+  const challenge = readToken(body.challengeToken, "staff-challenge");
+  await verifyCode(`staff:${challenge.sub}`, body.code);
+  const staff = await StaffModel.findOneAndUpdate(
+    { _id: challenge.sub, status: "active" },
+    { $set: { lastSignInAt: new Date() } },
+    { returnDocument: "after" },
+  );
+  if (!staff) throw new HttpError(401, "Please sign in again");
+  const tokens = await startSession(
+    "staff",
+    staff._id,
+    challenge.remember ? LONG_SESSION_SECONDS : SHORT_SESSION_SECONDS,
+  );
+  res.json({ ...tokens, staff: toStaffResponse(staff) });
+};
+
+// Staff: Forgot Password Controller
+export const forgotPasswordController = async (req: Request, res: Response) => {
+  const body = z.object({ email }).parse(req.body);
+  // Answer first and the same way every time, so nobody can test which emails exist.
+  res.json({
+    message: "If this email belongs to a member, a reset link was sent",
+  });
+  try {
+    const staff = await StaffModel.findOne({
+      email: body.email,
+      status: "active",
+    });
+    if (!staff) return;
+    const token = await createPasswordToken(staff, RESET_TTL_SECONDS);
+    await sendPasswordReset(staff.email, staff.name, token);
+  } catch (err) {
+    console.error("Failed to send password reset:", err);
+  }
+};
+
+// Staff: Set Password Controller (accepts an invitation or resets a password)
+export const setPasswordController = async (req: Request, res: Response) => {
+  const body = z
+    .object({ token: z.string().min(1), password: newPassword })
+    .parse(req.body);
+  const staff = await StaffModel.findOneAndUpdate(
+    {
+      passwordTokenHash: hashToken(body.token),
+      passwordTokenExpiresAt: { $gt: new Date() },
+      status: { $ne: "disabled" },
+    },
+    {
+      $set: {
+        passwordHash: await bcrypt.hash(body.password, 12),
+        status: "active",
+      },
+      $unset: { passwordTokenHash: 1, passwordTokenExpiresAt: 1 },
+    },
+    { returnDocument: "after" },
+  );
+  if (!staff) {
+    throw new HttpError(400, "This link has expired. Please ask for a new one");
+  }
+  await endAllSessions(staff._id);
+  res.json({ message: "Password saved. You can sign in now" });
+};
+
+// Refresh Session Controller
+export const refreshController = async (req: Request, res: Response) => {
+  const { refreshToken } = refreshBody.parse(req.body);
+  res.json(await refreshSession(refreshToken));
+};
+
+// Logout Controller
+export const logoutController = async (req: Request, res: Response) => {
+  const { refreshToken } = refreshBody.parse(req.body);
+  await endSession(refreshToken);
+  res.json({ message: "Signed out" });
+};
