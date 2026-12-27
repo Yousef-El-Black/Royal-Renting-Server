@@ -49,7 +49,7 @@ const findBooking = async (req: Request) => {
 };
 
 const checkRefundPermission = (req: Request, booking: Booking) => {
-  if (booking.amountPaid > 0 && !can(req.staff!, "refunds:approve")) {
+  if (booking.amountPaid > 0 && !can(req, "refunds:approve")) {
     throw new HttpError(403, "You don't have access to approve refunds");
   }
 };
@@ -348,7 +348,7 @@ const findChange = async (req: Request) => {
   if (!booking) throw new HttpError(404, "Booking not found");
   const needed =
     request.type === "cancel" ? "refunds:approve" : "bookings:manage";
-  if (!can(req.staff!, needed)) {
+  if (!can(req, needed)) {
     throw new HttpError(403, "You don't have access to this");
   }
   return { request, booking };

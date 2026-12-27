@@ -5,6 +5,8 @@ export const RULE_TOKENS = [
   "checkOutTime",
   "extendUntilTime",
   "freeCancelHours",
+  "refundDaysFrom",
+  "refundDaysTo",
   "changeHours",
   "minStay",
   "maxStay",
@@ -13,6 +15,7 @@ export const RULE_TOKENS = [
   "carFreeCancelHours",
   "driverDetailsHours",
   "airportFee",
+  "idReviewHours",
 ] as const;
 
 export type RuleToken = (typeof RULE_TOKENS)[number];

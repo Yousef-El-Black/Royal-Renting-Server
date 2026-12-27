@@ -40,7 +40,7 @@ const findBooking = async (req: Request) => {
 };
 
 const checkRefundPermission = (req: Request, booking: CarBooking) => {
-  if (booking.amountPaid > 0 && !can(req.staff!, "refunds:approve")) {
+  if (booking.amountPaid > 0 && !can(req, "refunds:approve")) {
     throw new HttpError(403, "You don't have access to approve refunds");
   }
 };

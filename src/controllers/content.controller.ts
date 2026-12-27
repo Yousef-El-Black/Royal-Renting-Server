@@ -33,7 +33,7 @@ const readKey = (req: Request): ContentKey => {
   const key = CONTENT_KEYS.find((item) => item === req.params.key);
   if (!key) throw new HttpError(404, "This page doesn't exist");
   const needed = key === "settings" ? "settings:manage" : "content:edit";
-  if (!can(req.staff!, needed)) {
+  if (!can(req, needed)) {
     throw new HttpError(403, "You don't have access to this");
   }
   return key;

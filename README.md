@@ -75,6 +75,8 @@ When testing from a phone or emulator, replace `localhost` with an address that 
 | `GET`, `PATCH` | `/api/guests/me` | Guest: read or update the profile |
 | `GET` | `/api/staff/me` | Staff: read my account and permissions |
 | `GET` | `/api/staff`, `/api/staff/roles` | `settings:manage`: list the team or the roles |
+| `POST` | `/api/staff/roles` | `settings:manage`: add a role, `{ "name": "Reception", "permissions": ["bookings:manage"] }` |
+| `PATCH`, `DELETE` | `/api/staff/roles/:id` | `settings:manage`: change or delete an added role |
 | `POST` | `/api/staff` | `settings:manage`: invite a member |
 | `POST` | `/api/staff/:id/invite` | `settings:manage`: send the invitation again |
 | `PATCH` | `/api/staff/:id` | `settings:manage`: change name, role or status |
@@ -125,7 +127,7 @@ POST /api/auth/staff/login     { "email": "...", "password": "...", "remember": 
 POST /api/auth/staff/verify    { "challengeToken": "...", "code": "471902" }
 ```
 
-`remember` keeps the session for 30 days without use instead of 12 hours. Permissions by role are in `src/config/roles.ts`, and match the "Team and permissions" page.
+`remember` keeps the session for 30 days without use instead of 12 hours. The four original roles are in `src/config/roles.ts`, match the "Team and permissions" page, and can't be changed. A member's `role` is one of their names, or the id of an added role.
 
 The app design's welcome screens, with drafts, are now part of [App content](#app-content). These older endpoints still work, but the dashboard's "Welcome screens" page doesn't change them.
 
@@ -319,6 +321,8 @@ Nights that were already booked keep their price when dates change. If the new d
 | `POST` | `/api/calendar/blocks` | Block dates: `{ apartmentId, from, to, reason }`, where `to` is the first free day |
 | `DELETE` | `/api/calendar/blocks/:id` | Free blocked dates |
 | `GET`, `PUT` | `/api/booking-rules` | Read the rules, or change them with `settings:manage` |
+| `GET` | `/api/booking-rules/changes?page=1` | Change log. Needs `settings:manage` |
+| `GET` | `/api/booking-rules/exceptions` | Apartments with their own times or minimum stay. Needs `settings:manage` |
 
 A block's `reason` is `maintenance`, `website_booking`, `owner_stay` or `other`. Bookings made on the website don't arrive here by themselves: block their dates with `website_booking`.
 
@@ -326,7 +330,7 @@ Refunds are recorded with the status `pending`. The money isn't sent back automa
 
 ### Booking rules
 
-The dashboard can change all of these: `checkInTime`, `checkOutTime`, `guideHoursBefore`, `minStay`, `maxStay`, `maxDaysAhead`, `paymentMinutes`, `serviceFee`, `freeCancelHours`, `lateCancelNights`, `autoRefund`, `changeHours`, `extendUntilTime`, `autoApproveExtensions`, `requireId`, `autoPublishReviews`, `arrivalReminderHours`, `checkoutReminderTime` and `reviewRequestDays`, and for cars `carMinDays`, `carHoursFrom`, `carHoursTo` (`00:00` is midnight), `airportFee`, `driverDetailsHours`, `carFreeCancelHours` and `carLateCancelDays`. The defaults come from the "Times and rules" page. An apartment's own check-in guide times win over the general ones.
+The dashboard can change all of these: `checkInTime`, `checkOutTime`, `guideHoursBefore`, `minStay`, `maxStay`, `maxDaysAhead`, `paymentMinutes`, `serviceFee`, `freeCancelHours`, `lateCancelNights`, `autoRefund`, `changeHours`, `extendUntilTime`, `autoApproveExtensions`, `requireId`, `autoPublishReviews`, `arrivalReminderHours`, `checkoutReminderTime` and `reviewRequestDays`, and for cars `carMinDays`, `carHoursFrom`, `carHoursTo` (`00:00` is midnight), `airportFee`, `driverDetailsHours`, `carFreeCancelHours` and `carLateCancelDays`. `earlyCheckIn`, `lateCheckOut`, `refundDaysFrom`, `refundDaysTo`, `idReviewHours`, `supportFrom` and `supportTo` only tell guests what to expect. The defaults come from the "Times and rules" page. An apartment's own check-in guide times win over the general ones.
 
 ## Cars
 

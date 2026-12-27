@@ -1,11 +1,16 @@
 import { Schema, model, InferSchemaType } from "mongoose";
 
+export const ON_REQUEST = ["on_request", "not_available"] as const;
+
 // "Times and rules" in the app dashboard. One document holds them all.
 const BookingRulesSchema = new Schema(
   {
     _id: { type: String, default: "rules" },
     checkInTime: { type: String, default: "14:00" },
     checkOutTime: { type: String, default: "12:00" },
+    // What the app tells guests. Staff arrange it with them.
+    earlyCheckIn: { type: String, enum: ON_REQUEST, default: "on_request" },
+    lateCheckOut: { type: String, enum: ON_REQUEST, default: "on_request" },
     guideHoursBefore: { type: Number, default: 24 },
     minStay: { type: Number, default: 1 },
     maxStay: { type: Number, default: 90 },
@@ -16,6 +21,9 @@ const BookingRulesSchema = new Schema(
     lateCancelNights: { type: Number, default: 1 },
     // When off, cancelling a paid booking waits for approval.
     autoRefund: { type: Boolean, default: false },
+    // Working days that guests are told a refund takes.
+    refundDaysFrom: { type: Number, default: 5 },
+    refundDaysTo: { type: Number, default: 10 },
     changeHours: { type: Number, default: 48 },
     // Time on the check-out day until which a stay can be extended.
     extendUntilTime: { type: String, default: "10:00" },
@@ -23,6 +31,11 @@ const BookingRulesSchema = new Schema(
 
     // Opens the check-in guide only after the guest's ID is accepted.
     requireId: { type: Boolean, default: true },
+    // How long guests are told the review of their ID takes.
+    idReviewHours: { type: Number, default: 1 },
+    // The same time twice means all day.
+    supportFrom: { type: String, default: "00:00" },
+    supportTo: { type: String, default: "00:00" },
     // Publishes reviews of 4 stars and up without waiting for staff.
     autoPublishReviews: { type: Boolean, default: false },
 

@@ -1,9 +1,10 @@
 import { Request, RequestHandler } from "express";
-import { Permission, ROLE_PERMISSIONS } from "../config/roles";
+import { Permission } from "../config/roles";
 import GuestsModel, { Guest } from "../models/guests.model";
 import SessionsModel from "../models/sessions.model";
 import StaffModel, { Staff } from "../models/staff.model";
 import { HttpError } from "../utils/httpError";
+import { findRole } from "../utils/roles";
 import { AccountType, readToken } from "../utils/sessions";
 
 declare global {
@@ -11,6 +12,7 @@ declare global {
     interface Request {
       guest?: Guest;
       staff?: Staff;
+      permissions?: readonly Permission[];
     }
   }
 }
@@ -52,8 +54,8 @@ export const requireGuest: RequestHandler = async (req, _res, next) => {
   next();
 };
 
-export const can = (staff: Staff, permission: Permission) =>
-  ROLE_PERMISSIONS[staff.role].includes(permission);
+export const can = (req: Request, permission: Permission) =>
+  Boolean(req.permissions?.includes(permission));
 
 // With several permissions, having one of them is enough.
 export const requireStaff =
@@ -63,9 +65,11 @@ export const requireStaff =
     if (!staff || staff.status !== "active") {
       throw new HttpError(401, "Please sign in again");
     }
-    if (anyOf.length && !anyOf.some((permission) => can(staff, permission))) {
+    // Read on every request too, so a change to a role takes effect at once.
+    req.staff = staff;
+    req.permissions = (await findRole(staff.role))?.permissions ?? [];
+    if (anyOf.length && !anyOf.some((permission) => can(req, permission))) {
       throw new HttpError(403, "You don't have access to this");
     }
-    req.staff = staff;
     next();
   };

@@ -110,9 +110,9 @@ export const getOverviewController = async (req: Request, res: Response) => {
   await Promise.all([expireUnpaid(), expireUnpaidCars()]);
   const month = monthPeriod();
   const today = todayInCairo();
-  const seesMoney = can(req.staff!, "payments:view");
+  const seesMoney = can(req, "payments:view");
   const seesBookings =
-    can(req.staff!, "bookings:manage") || can(req.staff!, "refunds:approve");
+    can(req, "bookings:manage") || can(req, "refunds:approve");
   const confirmed = { status: "confirmed" as const };
   const [sold, use, guests, newGuests, needsAction] = await Promise.all([
     soldBookings(month),
