@@ -1,0 +1,83 @@
+import { Language } from "../utils/locale";
+
+// Words in the Excel and PDF files, in Arabic and English.
+export const EXPORT_TEXTS = {
+  bookings: ["الحجوزات", "Bookings"],
+  payments: ["المدفوعات", "Payments"],
+  guests: ["الضيوف", "Guests"],
+  occupancy: ["نسبة الإشغال", "Occupancy"],
+  report: ["تقرير أداء التطبيق", "App performance report"],
+  receipt: ["إيصال", "Receipt"],
+  total: ["الإجمالي", "Total"],
+
+  number: ["الرقم", "Number"],
+  booking: ["رقم الحجز", "Booking no."],
+  type: ["النوع", "Type"],
+  guest: ["الضيف", "Guest"],
+  phone: ["الهاتف", "Phone"],
+  email: ["البريد الإلكتروني", "Email"],
+  unit: ["الوحدة", "Unit"],
+  from: ["من", "From"],
+  to: ["إلى", "To"],
+  nightsOrDays: ["الليالي أو الأيام", "Nights or days"],
+  amount: ["المبلغ (جنيه)", "Amount (EGP)"],
+  totalEgp: ["الإجمالي (جنيه)", "Total (EGP)"],
+  paid: ["المدفوع (جنيه)", "Paid (EGP)"],
+  method: ["طريقة الدفع", "Paid with"],
+  status: ["الحالة", "Status"],
+  source: ["المصدر", "Source"],
+  date: ["التاريخ", "Date"],
+  recordedBy: ["سجلها", "Recorded by"],
+  nationality: ["الجنسية", "Nationality"],
+  bookingCount: ["عدد الحجوزات", "Bookings"],
+  joined: ["تاريخ التسجيل", "Joined"],
+  apartment_name: ["الشقة", "Apartment"],
+  area: ["المنطقة", "Area"],
+  bookedNights: ["ليالي محجوزة", "Booked nights"],
+  availableNights: ["ليالي متاحة", "Available nights"],
+
+  netRevenue: ["صافي الإيرادات", "Net revenue"],
+  previousPeriod: ["الفترة السابقة", "Previous period"],
+  nightsBooked: ["ليالي محجوزة", "Nights booked"],
+  averageRate: ["متوسط سعر الليلة", "Average nightly rate"],
+  averageStay: ["متوسط الإقامة بالليالي", "Average stay in nights"],
+  funnel: ["من فتح التطبيق إلى الدفع", "From opening the app to paying"],
+  bySource: ["الإيرادات حسب المصدر", "Revenue by source"],
+  byMethod: ["طرق الدفع", "Payment methods"],
+  devices: ["الأجهزة", "Devices"],
+  opened: ["فتح التطبيق", "Opened the app"],
+  viewed: ["شاهد شقة أو سيارة", "Viewed an apartment or car"],
+  started: ["بدأ الحجز", "Started booking"],
+  paidStep: ["دفع", "Paid"],
+  cars: ["السيارات", "Cars"],
+  other: ["أخرى", "Other"],
+  ios: ["آيفون", "iPhone"],
+  android: ["أندرويد", "Android"],
+
+  apartment: ["شقة", "Apartment"],
+  car: ["سيارة", "Car"],
+  app: ["التطبيق", "App"],
+  staff: ["الموظفون", "Staff"],
+  card: ["بطاقة", "Card"],
+  wallet: ["محفظة إلكترونية", "Mobile wallet"],
+  cash: ["نقدًا", "Cash"],
+  bank_transfer: ["تحويل بنكي", "Bank transfer"],
+  instapay: ["إنستاباي", "InstaPay"],
+  awaiting_payment: ["في انتظار الدفع", "Awaiting payment"],
+  confirmed: ["مؤكد", "Confirmed"],
+  cancelled: ["ملغي", "Cancelled"],
+  expired: ["انتهت مهلة الدفع", "Expired"],
+  successful: ["ناجحة", "Successful"],
+  pending: ["في انتظار الدفع", "Pending"],
+  refund_pending: ["استرداد لم يُرسل بعد", "Refund not sent yet"],
+  refunded: ["تم الاسترداد", "Refunded"],
+  active: ["نشط", "Active"],
+  blocked: ["محظور", "Blocked"],
+} as const;
+
+export type ExportText = keyof typeof EXPORT_TEXTS;
+
+export const exportText = (key: string | null, language: Language) => {
+  const text = key ? EXPORT_TEXTS[key as ExportText] : undefined;
+  return text ? text[language === "ar" ? 0 : 1] : "";
+};

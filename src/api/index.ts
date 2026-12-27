@@ -16,6 +16,8 @@ import favoritesRouter from "./routes/favorites.routes";
 import guestsRouter from "./routes/guests.routes";
 import idDocumentsRouter from "./routes/idDocuments.routes";
 import imagesRouter from "./routes/images.routes";
+import paymentsRouter from "./routes/payments.routes";
+import reportsRouter from "./routes/reports.routes";
 import reviewsRouter from "./routes/reviews.routes";
 import staffRouter from "./routes/staff.routes";
 
@@ -58,5 +60,9 @@ mainRouter.use("/reviews", reviewsRouter);
 mainRouter.use("/id-documents", idDocumentsRouter);
 
 mainRouter.use("/notifications", notificationsRouter);
+
+mainRouter.use("/payments", paymentsRouter);
+
+mainRouter.use("/reports", reportsRouter);
 
 export default mainRouter;

@@ -7,6 +7,7 @@ import CarTypesModel from "../models/carTypes.model";
 import DriversModel, { Driver } from "../models/drivers.model";
 import { imageUrl } from "./images";
 import { requestLanguage } from "./locale";
+import { toRefundView } from "./payments";
 import { addDays, cairoTime, todayInCairo } from "./pricing";
 
 const photos = (req: Request, car: Car) =>
@@ -136,7 +137,7 @@ const summary = (req: Request, booking: CarBooking, car?: Car) => {
     amountPaid: booking.amountPaid,
     paymentMethod: booking.paymentMethod ?? null,
     payUntil: booking.holdExpiresAt ?? null,
-    refunds: booking.refunds,
+    refunds: booking.refunds.map(toRefundView),
     cancelledAt: booking.cancelledAt ?? null,
     cancellationFee: booking.cancellationFee ?? null,
   };

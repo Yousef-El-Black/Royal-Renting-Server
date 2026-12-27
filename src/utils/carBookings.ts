@@ -11,6 +11,7 @@ import { departureTime } from "./bookings";
 import { LocalTime, PlaceInput } from "./carInput";
 import { HttpError } from "./httpError";
 import { formatMoney, notifyRental } from "./notifications";
+import { Payment, newPayment, newRefund } from "./payments";
 import { addDays, cairoDay, todayInCairo } from "./pricing";
 import { release, reserve } from "./schedules";
 
@@ -198,7 +199,7 @@ export const createCarBooking = async (
 // Called when the money arrives. Safe to call twice for the same booking.
 export const confirmCarBooking = async (
   bookingId: Types.ObjectId,
-  payment: { amount: number; method?: CarBooking["paymentMethod"] },
+  payment: Payment,
   staffName?: string,
 ) => {
   const booking = await CarBookingsModel.findById(bookingId);
@@ -215,6 +216,7 @@ export const confirmCarBooking = async (
     CAR_BUSY,
     new Date(Date.now() + 5 * 60_000),
   );
+  const received = await newPayment(payment, staffName);
   const confirmed = await CarBookingsModel.findOneAndUpdate(
     { _id: booking._id, status: { $in: ["awaiting_payment", "expired"] } },
     {
@@ -225,6 +227,7 @@ export const confirmCarBooking = async (
       },
       $unset: { holdExpiresAt: 1 },
       $push: {
+        payments: received,
         activity: {
           $each: [
             { type: "payment_received", at: new Date(), staffName },
@@ -271,6 +274,7 @@ export const cancelCarBooking = async (
   { reason, fee, staffName }: { reason?: string; fee: number; staffName?: string },
 ) => {
   const refund = booking.amountPaid - fee;
+  const refunds = refund > 0 ? [await newRefund(refund)] : [];
   const cancelled = await CarBookingsModel.findOneAndUpdate(
     // The amounts were worked out from this state, so it must not have changed.
     {
@@ -293,7 +297,7 @@ export const cancelCarBooking = async (
       $unset: { holdExpiresAt: 1 },
       $push: {
         activity: { type: "cancelled", at: new Date(), staffName },
-        ...(refund > 0 && { refunds: { amount: refund, status: "pending" } }),
+        refunds: { $each: refunds },
       },
     },
     { returnDocument: "after" },

@@ -12,6 +12,7 @@ import { arrivalTime, departureTime } from "./bookings";
 import { canEncrypt } from "./encryption";
 import { imageUrl } from "./images";
 import { requestLanguage } from "./locale";
+import { toRefundView } from "./payments";
 import { todayInCairo } from "./pricing";
 import { canReview } from "./reviews";
 
@@ -132,7 +133,7 @@ const money = (booking: Booking) => ({
   nights: booking.nights,
   serviceFee: booking.serviceFee,
   amountPaid: booking.amountPaid,
-  refunds: booking.refunds,
+  refunds: booking.refunds.map(toRefundView),
   cancelledAt: booking.cancelledAt ?? null,
   cancelReason: booking.cancelReason ?? null,
   cancellationFee: booking.cancellationFee ?? null,

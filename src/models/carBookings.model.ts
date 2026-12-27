@@ -1,5 +1,9 @@
 import { Schema, model, InferSchemaType, HydratedDocument } from "mongoose";
-import { PAYMENT_METHODS } from "./bookings.model";
+import {
+  PAYMENT_METHODS,
+  paymentFields,
+  refundFields,
+} from "./bookings.model";
 
 export const CAR_SERVICES = ["with_driver", "self_drive"] as const;
 export const PLACE_TYPES = ["apartment", "airport", "address"] as const;
@@ -44,13 +48,8 @@ const CarBookingsSchema = new Schema(
     total: { type: Number, required: true },
     amountPaid: { type: Number, default: 0 },
     paymentMethod: { type: String, enum: PAYMENT_METHODS },
-    refunds: [
-      {
-        amount: { type: Number, required: true },
-        status: { type: String, enum: ["pending", "done"], default: "pending" },
-        createdAt: { type: Date, default: Date.now },
-      },
-    ],
+    payments: [paymentFields],
+    refunds: [refundFields],
 
     status: {
       type: String,

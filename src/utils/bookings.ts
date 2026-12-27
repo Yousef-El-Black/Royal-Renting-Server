@@ -15,10 +15,10 @@ import {
   takeNights,
 } from "./nights";
 import { formatMoment, formatMoney, notifyStay } from "./notifications";
+import { Payment, newPayment, newRefund } from "./payments";
 import { cairoTime, priceStay } from "./pricing";
 import { checkStay } from "./stayRules";
 
-type Payment = { amount: number; method?: Booking["paymentMethod"] };
 type Guest = {
   source: "app" | "staff";
   guestId?: Types.ObjectId;
@@ -143,6 +143,7 @@ export const confirmBooking = async (
     booking.nights.map(({ date }) => date),
     booking._id,
   );
+  const received = await newPayment(payment, staffName);
   const confirmed = await BookingsModel.findOneAndUpdate(
     { _id: booking._id, status: { $in: ["awaiting_payment", "expired"] } },
     {
@@ -154,6 +155,7 @@ export const confirmBooking = async (
       },
       $unset: { holdExpiresAt: 1 },
       $push: {
+        payments: received,
         activity: {
           $each: [
             { type: "payment_received", at: new Date(), staffName },
@@ -216,6 +218,7 @@ export const cancelBooking = async (
   { reason, fee, staffName }: { reason?: string; fee: number; staffName?: string },
 ) => {
   const refund = booking.amountPaid - fee;
+  const refunds = refund > 0 ? [await newRefund(refund)] : [];
   const cancelled = await BookingsModel.findOneAndUpdate(
     // The amounts were worked out from this state, so it must not have changed.
     {
@@ -233,7 +236,7 @@ export const cancelBooking = async (
       $unset: { holdExpiresAt: 1, doorCode: 1 },
       $push: {
         activity: { type: "cancelled", at: new Date(), staffName },
-        ...(refund > 0 && { refunds: { amount: refund, status: "pending" } }),
+        refunds: { $each: refunds },
       },
     },
     { returnDocument: "after" },
@@ -362,6 +365,16 @@ export const applyChange = async (
   const nights = request.nights.map(({ date }) => date);
   await keepNights(booking.apartmentId, nights, booking._id, request._id);
   const refund = Math.max(0, -request.difference);
+  const payments =
+    payment.amount > 0
+      ? [
+          await newPayment(
+            { ...payment, method: payment.method ?? booking.paymentMethod },
+            staffName,
+          ),
+        ]
+      : [];
+  const refunds = refund > 0 ? [await newRefund(refund)] : [];
   const updated = await BookingsModel.findOneAndUpdate(
     {
       _id: booking._id,
@@ -381,8 +394,9 @@ export const applyChange = async (
       },
       $push: {
         appliedChangeIds: request._id,
+        payments: { $each: payments },
         activity: { type: `${request.type}_applied`, at: new Date(), staffName },
-        ...(refund > 0 && { refunds: { amount: refund, status: "pending" } }),
+        refunds: { $each: refunds },
       },
     },
     { returnDocument: "after" },
