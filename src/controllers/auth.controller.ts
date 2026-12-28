@@ -48,6 +48,7 @@ export const toGuestResponse = (guest: Guest) => ({
   nationality: guest.nationality,
   language: guest.language,
   offersOptIn: guest.offersOptIn,
+  notifications: guest.notifications,
   photoId: guest.photoId ?? null,
   // The app shows "One last step" until the guest has a name.
   profileComplete: Boolean(guest.fullName),

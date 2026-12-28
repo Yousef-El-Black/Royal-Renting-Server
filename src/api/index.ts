@@ -1,4 +1,5 @@
 import { Router, IRouter } from "express";
+import notificationsRouter from "./routes/notifications.routes";
 import preferencesRouter from "./routes/preferences.routes";
 import apartmentsRouter from "./routes/apartments.routes";
 import amenitiesRouter from "./routes/amenities.routes";
@@ -55,5 +56,7 @@ mainRouter.use("/favorites", favoritesRouter);
 mainRouter.use("/reviews", reviewsRouter);
 
 mainRouter.use("/id-documents", idDocumentsRouter);
+
+mainRouter.use("/notifications", notificationsRouter);
 
 export default mainRouter;

@@ -1,6 +1,6 @@
 # Royal Renting Server
 
-An Express and TypeScript API for the Royal Rent app and its dashboard: guest and staff sign-in, onboarding screens, apartments, bookings, the calendar, car rentals, guest accounts and reviews.
+An Express and TypeScript API for the Royal Rent app and its dashboard: guest and staff sign-in, onboarding screens, apartments, bookings, the calendar, car rentals, guest accounts, reviews and notifications.
 
 ## Requirements
 
@@ -101,7 +101,7 @@ When testing from a phone or emulator, replace `localhost` with an address that 
 | `PUT` | `/api/apartments/:id` | `listings:edit`: update an apartment by ID |
 | `DELETE` | `/api/apartments/:id` | `listings:edit`: delete an apartment by ID |
 
-Bookings and cars have their own tables under [Bookings](#bookings) and [Cars](#cars). Favorites, reviews, ID documents and accounts are under [Guests](#guests).
+Bookings and cars have their own tables under [Bookings](#bookings) and [Cars](#cars). Favorites, reviews, ID documents and accounts are under [Guests](#guests), and messages under [Notifications](#notifications).
 
 ## Signing in
 
@@ -324,7 +324,7 @@ Refunds are recorded with the status `pending`. The money isn't sent back automa
 
 ### Booking rules
 
-The dashboard can change all of these: `checkInTime`, `checkOutTime`, `guideHoursBefore`, `minStay`, `maxStay`, `maxDaysAhead`, `paymentMinutes`, `serviceFee`, `freeCancelHours`, `lateCancelNights`, `autoRefund`, `changeHours`, `extendUntilTime`, `autoApproveExtensions`, `requireId` and `autoPublishReviews`, and for cars `carMinDays`, `carHoursFrom`, `carHoursTo` (`00:00` is midnight), `airportFee`, `driverDetailsHours`, `carFreeCancelHours` and `carLateCancelDays`. The defaults come from the "Times and rules" page. An apartment's own check-in guide times win over the general ones.
+The dashboard can change all of these: `checkInTime`, `checkOutTime`, `guideHoursBefore`, `minStay`, `maxStay`, `maxDaysAhead`, `paymentMinutes`, `serviceFee`, `freeCancelHours`, `lateCancelNights`, `autoRefund`, `changeHours`, `extendUntilTime`, `autoApproveExtensions`, `requireId`, `autoPublishReviews`, `arrivalReminderHours`, `checkoutReminderTime` and `reviewRequestDays`, and for cars `carMinDays`, `carHoursFrom`, `carHoursTo` (`00:00` is midnight), `airportFee`, `driverDetailsHours`, `carFreeCancelHours` and `carLateCancelDays`. The defaults come from the "Times and rules" page. An apartment's own check-in guide times win over the general ones.
 
 ## Cars
 
@@ -421,6 +421,49 @@ Deleting an account removes the person's details, ID, favorites and reviews. The
 | `POST` | `/api/id-documents/:id/accept`, `/decline` | `ids:review`: decide. Send the document's `uploadedAt`, and a `reason` to decline |
 | `GET` | `/api/reviews/manage?tab=pending` | `content:edit`: `pending`, `published` or `hidden`, with the rating breakdown |
 | `PATCH` | `/api/reviews/manage/:id` | `content:edit`: change the `status` to `published` or `hidden`, or write a `reply` |
+
+## Notifications
+
+Guests see notifications in the app's list, and some also arrive by email. A job on the server runs every minute: it sends what is due and tries a failed email up to 5 times. Each event is sent once, even if the server restarts. The server has to stay running for messages to leave on time.
+
+Push notifications on the phone aren't connected yet.
+
+### App
+
+| Method | Endpoint | Description |
+| --- | --- | --- |
+| `GET` | `/api/notifications?page=1` | My notifications and the number of `unread` ones |
+| `POST` | `/api/notifications/read` | Mark all as read, or only `{ "ids": [] }` |
+
+`opens` says what a tap opens: a `screen`, and the `id` it needs. The switches are in `notifications` on `/api/guests/me`: `bookingUpdates`, `checkInReminder`, `checkInGuide` and `email`. Offers use `offersOptIn`.
+
+### Dashboard
+
+All of these need `content:edit`.
+
+| Method | Endpoint | Description |
+| --- | --- | --- |
+| `GET` | `/api/notifications/messages` | Automatic messages, with their texts, switches and variables |
+| `PATCH` | `/api/notifications/messages/:key` | Change the texts, or turn `app` or `email` on and off |
+| `DELETE` | `/api/notifications/messages/:key` | Restore the original texts |
+| `POST` | `/api/notifications/messages/:key/test` | Send a test to my email: `{ "language": "ar" }` |
+| `GET` | `/api/notifications/audience?audience=offers` | How many guests a notification would reach |
+| `GET`, `POST` | `/api/notifications/campaigns` | History, or write a new notification |
+| `DELETE` | `/api/notifications/campaigns/:id` | Cancel one that is still scheduled |
+
+```json
+{
+  "title": { "ar": "رأس السنة في التجمع", "en": "New Year in New Cairo" },
+  "body": { "ar": "احجز الآن", "en": "Book now" },
+  "audience": "offers",
+  "opens": { "screen": "search" },
+  "sendAt": "2026-12-29T17:00:00Z"
+}
+```
+
+`audience` is `offers` (guests who accept offers), `upcoming` (guests with a stay ahead) or `selected` with `guestIds`. Written in one language, it reaches only the guests who use it. Without `sendAt` it leaves within a minute.
+
+The original texts are in `src/config/messages.ts`.
 
 ## Project scripts
 

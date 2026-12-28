@@ -17,6 +17,7 @@ import {
 import { rentalFields } from "../utils/carInput";
 import { toStaffCarBookings } from "../utils/carViews";
 import { HttpError } from "../utils/httpError";
+import { notifyRental } from "../utils/notifications";
 import { objectId } from "../utils/objectId";
 import { cairoDay } from "../utils/pricing";
 import { busyIds } from "../utils/schedules";
@@ -329,5 +330,9 @@ export const declineCarCancellationController = async (
     { returnDocument: "after" },
   );
   if (!updated) throw new HttpError(409, "There is no open request to cancel");
+  await notifyRental("request_declined", updated, {
+    event: String(updated.cancelRequest?.requestedAt.getTime()),
+    values: () => ({ Reason: reason }),
+  });
   res.json(await toResponse(req, updated));
 };

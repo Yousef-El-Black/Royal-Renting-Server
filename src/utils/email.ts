@@ -1,6 +1,7 @@
 import nodemailer from "nodemailer";
 import { config } from "../config";
 import { HttpError } from "./httpError";
+import { fill, getMessage } from "./messageTemplates";
 
 type Language = "ar" | "en";
 
@@ -15,7 +16,7 @@ const transport = config.smtp.host
     })
   : null;
 
-const sendEmail = async (to: string, subject: string, text: string) => {
+export const sendEmail = async (to: string, subject: string, text: string) => {
   if (!transport) {
     if (config.isProduction) {
       console.error("SMTP_HOST is not set, so the email was not sent");
@@ -32,18 +33,19 @@ const sendEmail = async (to: string, subject: string, text: string) => {
   }
 };
 
-export const sendSignInCode = (to: string, code: string, language: Language) =>
-  language === "ar"
-    ? sendEmail(
-        to,
-        "كود الدخول إلى رويال رينت",
-        `كود الدخول الخاص بك هو: ${code}\nالكود صالح لمدة 10 دقائق. إذا لم تطلب هذا الكود، تجاهل هذه الرسالة.`,
-      )
-    : sendEmail(
-        to,
-        "Your Royal Rent sign-in code",
-        `Your sign-in code is: ${code}\nIt is valid for 10 minutes. If you did not request it, ignore this email.`,
-      );
+export const sendSignInCode = async (
+  to: string,
+  code: string,
+  language: Language,
+) => {
+  const { email } = await getMessage("sign_in_code");
+  const values = { Code: code };
+  await sendEmail(
+    to,
+    fill(email!.subject[language], values),
+    fill(email!.body[language], values),
+  );
+};
 
 const passwordLink = (token: string) => {
   const url = new URL(config.staffPasswordUrl);

@@ -1,0 +1,55 @@
+import { Request, Response } from "express";
+import { z } from "zod";
+import NotificationsModel from "../models/notifications.model";
+import { objectId } from "../utils/objectId";
+
+const PAGE_SIZE = 20;
+
+// Get My Notifications Controller
+export const getMyNotificationsController = async (
+  req: Request,
+  res: Response,
+) => {
+  const { page } = z
+    .object({ page: z.coerce.number().int().min(1).default(1) })
+    .parse(req.query);
+  const mine = { guestId: req.guest!._id, inApp: true };
+  const [unread, total, notifications] = await Promise.all([
+    NotificationsModel.countDocuments({ ...mine, readAt: null }),
+    NotificationsModel.countDocuments(mine),
+    NotificationsModel.find(mine)
+      .sort({ _id: -1 })
+      .skip((page - 1) * PAGE_SIZE)
+      .limit(PAGE_SIZE),
+  ]);
+  res.json({
+    unread,
+    total,
+    page,
+    pages: Math.ceil(total / PAGE_SIZE),
+    notifications: notifications.map((item) => ({
+      _id: item._id,
+      key: item.key,
+      title: item.title,
+      body: item.body,
+      opens: { screen: item.opens?.screen, id: item.opens?.id ?? null },
+      read: Boolean(item.readAt),
+      createdAt: item.createdAt,
+    })),
+  });
+};
+
+// Mark Notifications as Read Controller (all of them, or the ones in "ids")
+export const readNotificationsController = async (
+  req: Request,
+  res: Response,
+) => {
+  const { ids } = z
+    .object({ ids: z.array(objectId).max(100).optional() })
+    .parse(req.body ?? {});
+  await NotificationsModel.updateMany(
+    { guestId: req.guest!._id, readAt: null, ...(ids && { _id: { $in: ids } }) },
+    { $set: { readAt: new Date() } },
+  );
+  res.json({ message: "Marked as read" });
+};

@@ -10,6 +10,7 @@ import IdDocumentsModel, {
 import { canEncrypt, decrypt, encrypt } from "../utils/encryption";
 import { HttpError } from "../utils/httpError";
 import { toWebp } from "../utils/images";
+import { notifyId } from "../utils/notifications";
 import { objectId } from "../utils/objectId";
 import { todayInCairo } from "../utils/pricing";
 
@@ -167,6 +168,15 @@ const decide = async (req: Request, change: Record<string, unknown>) => {
     : null;
   if (!document) {
     throw new HttpError(409, "This document has changed. Please open it again");
+  }
+  const guest = await GuestsModel.findById(document.guestId);
+  if (guest) {
+    await notifyId(
+      document.status === "accepted" ? "id_accepted" : "id_declined",
+      guest,
+      document.uploadedAt,
+      document.declineReason ?? "",
+    );
   }
   return toStaffDocument(document);
 };

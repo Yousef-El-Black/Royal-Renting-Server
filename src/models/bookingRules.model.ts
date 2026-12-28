@@ -26,6 +26,11 @@ const BookingRulesSchema = new Schema(
     // Publishes reviews of 4 stars and up without waiting for staff.
     autoPublishReviews: { type: Boolean, default: false },
 
+    // Hours before arrival. An empty list turns the reminder off.
+    arrivalReminderHours: { type: [Number], default: [24, 3] },
+    checkoutReminderTime: { type: String, default: "09:00" },
+    reviewRequestDays: { type: Number, default: 1 },
+
     carMinDays: { type: Number, default: 1 },
     carHoursFrom: { type: String, default: "08:00" },
     // "00:00" means midnight.

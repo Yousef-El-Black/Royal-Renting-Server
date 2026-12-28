@@ -4,6 +4,7 @@ import CarBookingsModel from "../models/carBookings.model";
 import FavoritesModel from "../models/favorites.model";
 import GuestsModel, { Guest } from "../models/guests.model";
 import IdDocumentsModel from "../models/idDocuments.model";
+import NotificationsModel from "../models/notifications.model";
 import ReviewsModel from "../models/reviews.model";
 import { expireUnpaid } from "./bookings";
 import { expireUnpaidCars } from "./carBookings";
@@ -88,6 +89,7 @@ export const deleteGuest = async (guest: Guest) => {
     endAllSessions(guestId),
     IdDocumentsModel.deleteMany({ guestId }),
     FavoritesModel.deleteMany({ guestId }),
+    NotificationsModel.deleteMany({ guestId }),
     ReviewsModel.deleteMany({ guestId }),
     BookingsModel.updateMany({ guestId }, anonymous),
     CarBookingsModel.updateMany({ guestId }, anonymous),

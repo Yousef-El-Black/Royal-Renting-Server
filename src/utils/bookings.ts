@@ -14,6 +14,7 @@ import {
   releaseNights,
   takeNights,
 } from "./nights";
+import { formatMoment, formatMoney, notifyStay } from "./notifications";
 import { cairoTime, priceStay } from "./pricing";
 import { checkStay } from "./stayRules";
 
@@ -110,6 +111,12 @@ export const createBooking = async (
   }
 };
 
+const notifyPayment = (booking: Booking, amount: number, event = "") =>
+  notifyStay("payment_received", booking, {
+    event,
+    values: (language) => ({ Amount: formatMoney(amount, language) }),
+  });
+
 export const newDoorCode = (oldCode?: string | null): string => {
   const code = randomInt(10_000).toString().padStart(4, "0");
   return code === oldCode ? newDoorCode(oldCode) : code;
@@ -159,6 +166,8 @@ export const confirmBooking = async (
   );
   if (confirmed) {
     await finishKeeping(booking._id);
+    await notifyStay("booking_confirmed", confirmed);
+    await notifyPayment(confirmed, payment.amount);
     return confirmed;
   }
   const current = await BookingsModel.findById(bookingId);
@@ -234,6 +243,12 @@ export const cancelBooking = async (
   }
   await releaseNights(booking._id);
   await closeDateChanges(booking);
+  // Leaving an unpaid booking needs no message.
+  if (booking.amountPaid > 0) {
+    await notifyStay("booking_cancelled", cancelled, {
+      values: (language) => ({ Amount: formatMoney(refund, language) }),
+    });
+  }
   return cancelled;
 };
 
@@ -384,6 +399,10 @@ export const applyChange = async (
     { _id: request._id },
     { $set: { status: "applied" }, $unset: { open: 1, holdExpiresAt: 1 } },
   );
+  await notifyStay("change_applied", updated, { event: request.id });
+  if (payment.amount > 0) {
+    await notifyPayment(updated, payment.amount, request.id);
+  }
   return updated;
 };
 
@@ -425,5 +444,12 @@ export const approveChange = async (
     await applyChange(approved, { amount: 0 }, staffName);
     return (await ChangeRequestsModel.findById(approved._id))!;
   }
+  await notifyStay("change_to_pay", booking, {
+    event: approved.id,
+    values: (language) => ({
+      Amount: formatMoney(approved.difference, language),
+      "Pay until": formatMoment(holdExpiresAt, language),
+    }),
+  });
   return approved;
 };
