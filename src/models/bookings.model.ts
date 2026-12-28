@@ -8,6 +8,26 @@ export const PAYMENT_METHODS = [
   "instapay",
 ] as const;
 
+// Each payment and refund is one line in "Payments and refunds".
+export const paymentFields = {
+  number: { type: String, required: true },
+  amount: { type: Number, required: true },
+  method: { type: String, enum: PAYMENT_METHODS },
+  at: { type: Date, required: true },
+  // Who recorded it, when it was paid outside the app.
+  staffName: String,
+};
+
+export const refundFields = {
+  number: { type: String, required: true },
+  amount: { type: Number, required: true },
+  // "pending" until the money has really been sent.
+  status: { type: String, enum: ["pending", "done"], default: "pending" },
+  createdAt: { type: Date, default: Date.now },
+  doneAt: Date,
+  doneBy: String,
+};
+
 const BookingsSchema = new Schema(
   {
     number: { type: String, required: true, unique: true },
@@ -45,13 +65,8 @@ const BookingsSchema = new Schema(
     total: { type: Number, required: true },
     amountPaid: { type: Number, default: 0 },
     paymentMethod: { type: String, enum: PAYMENT_METHODS },
-    refunds: [
-      {
-        amount: { type: Number, required: true },
-        status: { type: String, enum: ["pending", "done"], default: "pending" },
-        createdAt: { type: Date, default: Date.now },
-      },
-    ],
+    payments: [paymentFields],
+    refunds: [refundFields],
 
     status: {
       type: String,

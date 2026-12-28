@@ -1,6 +1,6 @@
 # Royal Renting Server
 
-An Express and TypeScript API for the Royal Rent app and its dashboard: guest and staff sign-in, onboarding screens, apartments, bookings, the calendar, car rentals, guest accounts, reviews and notifications.
+An Express and TypeScript API for the Royal Rent app and its dashboard: guest and staff sign-in, onboarding screens, apartments, bookings, the calendar, car rentals, guest accounts, reviews, notifications and reports.
 
 ## Requirements
 
@@ -101,7 +101,7 @@ When testing from a phone or emulator, replace `localhost` with an address that 
 | `PUT` | `/api/apartments/:id` | `listings:edit`: update an apartment by ID |
 | `DELETE` | `/api/apartments/:id` | `listings:edit`: delete an apartment by ID |
 
-Bookings and cars have their own tables under [Bookings](#bookings) and [Cars](#cars). Favorites, reviews, ID documents and accounts are under [Guests](#guests), and messages under [Notifications](#notifications).
+Bookings and cars have their own tables under [Bookings](#bookings) and [Cars](#cars). Favorites, reviews, ID documents and accounts are under [Guests](#guests), messages under [Notifications](#notifications), and money under [Payments and reports](#payments-and-reports).
 
 ## Signing in
 
@@ -464,6 +464,35 @@ All of these need `content:edit`.
 `audience` is `offers` (guests who accept offers), `upcoming` (guests with a stay ahead) or `selected` with `guestIds`. Written in one language, it reaches only the guests who use it. Without `sendAt` it leaves within a minute.
 
 The original texts are in `src/config/messages.ts`.
+
+## Payments and reports
+
+Every payment and refund has its own number, such as `PM-10042`. A cancelled booking's refund is `refund_pending` until staff send the money and mark it as sent. Only then does it lower the net revenue.
+
+### App
+
+| Method | Endpoint | Description |
+| --- | --- | --- |
+| `POST` | `/api/reports/visits` | Send once when the app opens: `{ "deviceId": "", "platform": "ios" }`. Send it again with `"viewed": true` when the guest opens an apartment or a car |
+
+`deviceId` is a random value that the app makes on first use and keeps. Without these calls, the report's first two steps and the share of iPhone and Android stay at 0.
+
+### Dashboard
+
+| Method | Endpoint | Permission | Description |
+| --- | --- | --- | --- |
+| `GET` | `/api/reports/overview` | any staff | The home page. Parts that need another permission are `null` |
+| `GET` | `/api/payments?tab=all&q=&page=1` | `payments:view` | Tabs: `all`, `successful`, `pending`, `refunds` |
+| `GET` | `/api/payments/:number/receipt` | `payments:view` | Receipt as a PDF |
+| `POST` | `/api/payments/refunds/:id/sent` | `refunds:approve` | Mark a refund as sent |
+| `GET` | `/api/reports` | `payments:view` | Revenue, nights, steps to payment, sources, methods and devices |
+| `GET` | `/api/reports/report.pdf` | `payments:view` | The full report |
+| `GET` | `/api/reports/occupancy.pdf` | `bookings:manage` or `payments:view` | Occupancy of each apartment |
+| `GET` | `/api/reports/bookings.xlsx` | `bookings:manage` or `payments:view` | Bookings made in the period |
+| `GET` | `/api/reports/payments.xlsx` | `payments:view` | Payments and refunds |
+| `GET` | `/api/reports/guests.xlsx` | `bookings:manage` | All guest accounts |
+
+Add `?period=week`, `month` (the default), `quarter`, `year`, or `custom` with `from` and `to`. Files follow the language in `X-Locale`.
 
 ## Project scripts
 
