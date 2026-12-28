@@ -1,6 +1,7 @@
 import { QueryFilter } from "mongoose";
 import ApartmentsModel, { Apartment } from "../models/apartments.model";
 import AreasModel from "../models/areas.model";
+import { getContent } from "./content";
 import { SearchQuery } from "./apartmentInput";
 import { busyApartments } from "./nights";
 import { countNights } from "./pricing";
@@ -103,7 +104,7 @@ export const findApartments = async (
   limit: number,
 ) => {
   const skip = ((query.page ?? 1) - 1) * limit;
-  const sort = query.sort ?? "recommended";
+  const sort = query.sort ?? (await getContent("search")).defaultOrder;
   if (sort === "nearest") {
     return findNearest(filter, query.lat!, query.lng!, skip, limit);
   }

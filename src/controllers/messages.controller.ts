@@ -5,7 +5,7 @@ import MessageTemplatesModel from "../models/messageTemplates.model";
 import { sendEmail } from "../utils/email";
 import { HttpError } from "../utils/httpError";
 import { fill, getMessage, getMessages, usedVariables } from "../utils/messageTemplates";
-import { formatDay, formatMoment, formatMoney } from "../utils/notifications";
+import { formatDay, formatMoment, formatMoney } from "../utils/format";
 import { Language } from "../utils/locale";
 import { addDays, todayInCairo } from "../utils/pricing";
 

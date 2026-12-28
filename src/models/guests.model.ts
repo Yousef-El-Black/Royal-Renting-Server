@@ -22,6 +22,9 @@ const GuestsSchema = new Schema(
       email: { type: Boolean, default: true },
     },
     status: { type: String, enum: ["active", "blocked"], default: "active" },
+    // The version of the policies the guest accepted last.
+    policiesVersion: { type: Number, default: 0 },
+    policiesAcceptedAt: Date,
     photoId: Schema.Types.ObjectId,
     // Written by staff, never shown to the guest.
     notes: { type: String, trim: true, default: "" },

@@ -3,6 +3,7 @@ import mongoose, { Types } from "mongoose";
 import sharp from "sharp";
 import ApartmentsModel from "../models/apartments.model";
 import CarsModel from "../models/cars.model";
+import ContentModel from "../models/content.model";
 import GuestsModel from "../models/guests.model";
 import PreferencesModel from "../models/preferences.model";
 import ReviewsModel from "../models/reviews.model";
@@ -54,8 +55,13 @@ export const imageUrl = (req: Request, id: unknown) =>
   `${req.protocol}://${req.get("host")}/api/images/${id}`;
 
 export const deleteUnusedImages = async (ids: Types.ObjectId[]) => {
+  if (!ids.length) return;
+  const content = JSON.stringify(
+    await ContentModel.find({}, { draft: 1, published: 1 }).lean(),
+  );
   for (const id of ids) {
     const used =
+      content.includes(String(id)) ||
       (await ApartmentsModel.exists({ "photos.imageId": id })) ||
       (await CarsModel.exists({ photoIds: id })) ||
       (await ReviewsModel.exists({ photoIds: id })) ||

@@ -26,6 +26,7 @@ import {
 } from "../../controllers/manageBookings.controller";
 import { createReviewController } from "../../controllers/reviews.controller";
 import { requireGuest, requireStaff } from "../../middleware/auth";
+import { notInMaintenance } from "../../middleware/maintenance";
 import { upload } from "../../middleware/upload";
 
 const bookingsRouter: IRouter = Router();
@@ -84,7 +85,7 @@ bookingsRouter.put(
 
 bookingsRouter.use(requireGuest);
 
-bookingsRouter.post("/", createBookingController);
+bookingsRouter.post("/", notInMaintenance, createBookingController);
 
 bookingsRouter.get("/", getMyBookingsController);
 
@@ -98,7 +99,7 @@ bookingsRouter.post("/:id/cancel", cancelMyBookingController);
 
 bookingsRouter.post("/:id/changes/preview", previewChangeController);
 
-bookingsRouter.post("/:id/changes", requestChangeController);
+bookingsRouter.post("/:id/changes", notInMaintenance, requestChangeController);
 
 bookingsRouter.patch("/:id/guests", updateMyGuestsController);
 

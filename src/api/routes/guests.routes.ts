@@ -1,5 +1,6 @@
 import { Router, IRouter } from "express";
 import {
+  acceptPoliciesController,
   deleteMyAccountController,
   getMyProfileController,
   updateMyPhotoController,
@@ -27,6 +28,8 @@ guestsRouter.get("/me", requireGuest, getMyProfileController);
 guestsRouter.patch("/me", requireGuest, updateMyProfileController);
 
 guestsRouter.delete("/me", requireGuest, deleteMyAccountController);
+
+guestsRouter.post("/me/accept-policies", requireGuest, acceptPoliciesController);
 
 guestsRouter.put(
   "/me/photo",

@@ -17,7 +17,7 @@ import { ExcelColumn, PdfPage, sendFile, toExcel } from "../utils/files";
 import { guestTotals } from "../utils/guestAccounts";
 import { HttpError } from "../utils/httpError";
 import { Language, requestLanguage } from "../utils/locale";
-import { formatDay } from "../utils/notifications";
+import { formatDay } from "../utils/format";
 import { occupancy } from "../utils/occupancy";
 import {
   Period,
