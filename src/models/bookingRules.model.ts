@@ -20,6 +20,15 @@ const BookingRulesSchema = new Schema(
     // Time on the check-out day until which a stay can be extended.
     extendUntilTime: { type: String, default: "10:00" },
     autoApproveExtensions: { type: Boolean, default: false },
+
+    carMinDays: { type: Number, default: 1 },
+    carHoursFrom: { type: String, default: "08:00" },
+    // "00:00" means midnight.
+    carHoursTo: { type: String, default: "00:00" },
+    airportFee: { type: Number, default: 600 },
+    driverDetailsHours: { type: Number, default: 2 },
+    carFreeCancelHours: { type: Number, default: 24 },
+    carLateCancelDays: { type: Number, default: 1 },
   },
   { timestamps: true },
 );

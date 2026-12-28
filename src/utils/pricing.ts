@@ -30,10 +30,10 @@ export const addDays = (day: string, days: number) =>
 export const countNights = (checkIn: string, checkOut: string) =>
   Math.round((Date.parse(checkOut) - Date.parse(checkIn)) / DAY_MS);
 
-export const todayInCairo = () =>
-  new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo" }).format(
-    new Date(),
-  );
+export const cairoDay = (at: Date) =>
+  new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo" }).format(at);
+
+export const todayInCairo = () => cairoDay(new Date());
 
 const cairoOffset = (at: number) => {
   const parts = new Intl.DateTimeFormat("en-US", {
