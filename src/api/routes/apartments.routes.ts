@@ -2,10 +2,14 @@ import { Router, IRouter } from "express";
 import {
   getAllApartmentsController,
   getApartmentByIdController,
-  getApartmentByFilterController,
   deleteApartmentController,
   createApartmentController,
   getApartmentsByPageController,
+  manageApartmentController,
+  manageApartmentsController,
+  orderApartmentsController,
+  quoteApartmentController,
+  searchApartmentsController,
   updateApartmentController,
 } from "../../controllers/apartments.controller";
 import { requireStaff } from "../../middleware/auth";
@@ -20,9 +24,19 @@ apartmentsRouter.get("/", getAllApartmentsController);
 
 apartmentsRouter.get("/page", getApartmentsByPageController);
 
-apartmentsRouter.get("/filter", getApartmentByFilterController);
+apartmentsRouter.get("/filter", getAllApartmentsController);
+
+apartmentsRouter.get("/search", searchApartmentsController);
+
+apartmentsRouter.get("/manage", canEdit, manageApartmentsController);
+
+apartmentsRouter.get("/manage/:id", canEdit, manageApartmentController);
+
+apartmentsRouter.put("/order", canEdit, orderApartmentsController);
 
 apartmentsRouter.get("/:id", getApartmentByIdController);
+
+apartmentsRouter.get("/:id/quote", quoteApartmentController);
 
 apartmentsRouter.delete("/:id", canEdit, deleteApartmentController);
 
