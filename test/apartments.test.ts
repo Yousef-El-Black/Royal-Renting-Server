@@ -13,6 +13,12 @@ vi.mock("../src/models/apartments.model", () => ({
   default: modelMock.constructor,
 }));
 
+// Access rules are covered in auth.test.ts.
+vi.mock("../src/middleware/auth", () => ({
+  requireStaff: () => (_req: unknown, _res: unknown, next: () => void) =>
+    next(),
+}));
+
 import apartmentsRouter from "../src/api/routes/apartments.routes";
 
 Object.assign(modelMock.constructor, {
