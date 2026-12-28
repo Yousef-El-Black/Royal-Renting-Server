@@ -1,8 +1,12 @@
 import { Request, Response } from "express";
 import { z } from "zod";
+import AccountDeletionsModel from "../models/accountDeletions.model";
+import { deleteGuest } from "../utils/guestAccounts";
+import { HttpError } from "../utils/httpError";
+import { deleteUnusedImages, saveImage } from "../utils/images";
 import { toGuestResponse } from "./auth.controller";
 
-const profileBody = z
+export const profileBody = z
   .object({
     fullName: z.string().trim().min(2).max(100),
     phone: z
@@ -29,4 +33,31 @@ export const updateMyProfileController = async (
   guest.set(profileBody.parse(req.body));
   await guest.save();
   res.json(toGuestResponse(guest));
+};
+
+// Update My Photo Controller
+export const updateMyPhotoController = async (req: Request, res: Response) => {
+  if (!req.file) throw new HttpError(400, 'Send one photo in the "image" field');
+  const guest = req.guest!;
+  const oldPhoto = guest.photoId;
+  guest.photoId = await saveImage(req.file.buffer);
+  await guest.save();
+  if (oldPhoto) await deleteUnusedImages([oldPhoto]);
+  res.json(toGuestResponse(guest));
+};
+
+// Delete My Account Controller
+export const deleteMyAccountController = async (
+  req: Request,
+  res: Response,
+) => {
+  const { reason } = z
+    .object({
+      reason: z.enum(["not_using", "another_account", "other"]).optional(),
+    })
+    .parse(req.body ?? {});
+  await deleteGuest(req.guest!);
+  // Counted without the person: nothing here says whose account it was.
+  if (reason) await AccountDeletionsModel.create({ reason });
+  res.json({ message: "Your account has been deleted" });
 };

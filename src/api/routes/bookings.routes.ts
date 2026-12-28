@@ -24,7 +24,9 @@ import {
   sendGuideController,
   setDoorCodeController,
 } from "../../controllers/manageBookings.controller";
+import { createReviewController } from "../../controllers/reviews.controller";
 import { requireGuest, requireStaff } from "../../middleware/auth";
+import { upload } from "../../middleware/upload";
 
 const bookingsRouter: IRouter = Router();
 
@@ -99,5 +101,11 @@ bookingsRouter.post("/:id/changes/preview", previewChangeController);
 bookingsRouter.post("/:id/changes", requestChangeController);
 
 bookingsRouter.patch("/:id/guests", updateMyGuestsController);
+
+bookingsRouter.post(
+  "/:id/review",
+  upload.array("photos", 5),
+  createReviewController,
+);
 
 export default bookingsRouter;

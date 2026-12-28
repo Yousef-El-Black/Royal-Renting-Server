@@ -1,17 +1,12 @@
 import { Router, IRouter } from "express";
-import multer from "multer";
 import {
   getImageController,
   uploadImageController,
 } from "../../controllers/images.controller";
 import { requireStaff } from "../../middleware/auth";
+import { upload } from "../../middleware/upload";
 
 const imagesRouter: IRouter = Router();
-
-const upload = multer({
-  storage: multer.memoryStorage(),
-  limits: { fileSize: 10 * 1024 * 1024, files: 1 },
-});
 
 imagesRouter.post(
   "/",

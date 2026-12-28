@@ -10,6 +10,8 @@ export const config = {
   port: process.env.PORT || 3000,
   dbUri: process.env.DB_URI || "mongodb://localhost:27017/myapp",
   jwtSecret,
+  // Encrypts ID documents. Without it, guests can't upload them.
+  dataEncryptionKey: process.env.DATA_ENCRYPTION_KEY || "",
   trustProxyHops: Number(process.env.TRUST_PROXY_HOPS ?? 1),
   isProduction: process.env.NODE_ENV === "production",
   smtp: {

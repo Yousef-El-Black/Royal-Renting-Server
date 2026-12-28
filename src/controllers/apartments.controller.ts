@@ -6,6 +6,7 @@ import ApartmentsModel, { Apartment } from "../models/apartments.model";
 import BlocksModel from "../models/blocks.model";
 import BookingsModel from "../models/bookings.model";
 import { getRules } from "../models/bookingRules.model";
+import FavoritesModel from "../models/favorites.model";
 import NightsModel from "../models/nights.model";
 import AreasModel from "../models/areas.model";
 import {
@@ -306,6 +307,7 @@ export const deleteApartmentController = async (
     );
   }
   await apartment.deleteOne();
+  await FavoritesModel.deleteMany({ apartmentId: apartment._id });
   await BlocksModel.deleteMany({ apartmentId: apartment._id });
   await NightsModel.deleteMany({ apartmentId: apartment._id });
   await deleteUnusedImages(photoIds(apartment));

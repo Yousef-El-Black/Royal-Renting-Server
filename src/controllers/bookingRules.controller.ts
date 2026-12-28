@@ -22,6 +22,8 @@ const rulesBody = z
     changeHours: count(0, 720),
     extendUntilTime: time,
     autoApproveExtensions: z.boolean(),
+    requireId: z.boolean(),
+    autoPublishReviews: z.boolean(),
     carMinDays: count(1, 365),
     carHoursFrom: time,
     carHoursTo: time,

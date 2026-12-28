@@ -40,6 +40,14 @@ export const requireGuest: RequestHandler = async (req, _res, next) => {
   if (guest.status === "blocked") {
     throw new HttpError(403, "This account is blocked");
   }
+  // "Last seen" in the dashboard. Saved every few minutes, not on every request.
+  if (!guest.lastSeenAt || Date.now() - guest.lastSeenAt.getTime() > 300_000) {
+    guest.lastSeenAt = new Date();
+    await GuestsModel.updateOne(
+      { _id: guest._id },
+      { lastSeenAt: guest.lastSeenAt },
+    );
+  }
   req.guest = guest;
   next();
 };

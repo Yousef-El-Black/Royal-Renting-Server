@@ -21,6 +21,11 @@ const BookingRulesSchema = new Schema(
     extendUntilTime: { type: String, default: "10:00" },
     autoApproveExtensions: { type: Boolean, default: false },
 
+    // Opens the check-in guide only after the guest's ID is accepted.
+    requireId: { type: Boolean, default: true },
+    // Publishes reviews of 4 stars and up without waiting for staff.
+    autoPublishReviews: { type: Boolean, default: false },
+
     carMinDays: { type: Number, default: 1 },
     carHoursFrom: { type: String, default: "08:00" },
     // "00:00" means midnight.

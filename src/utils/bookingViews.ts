@@ -6,10 +6,14 @@ import { Booking } from "../models/bookings.model";
 import ChangeRequestsModel, {
   ChangeRequest,
 } from "../models/changeRequests.model";
+import IdDocumentsModel from "../models/idDocuments.model";
+import ReviewsModel from "../models/reviews.model";
 import { arrivalTime, departureTime } from "./bookings";
+import { canEncrypt } from "./encryption";
 import { imageUrl } from "./images";
 import { requestLanguage } from "./locale";
 import { todayInCairo } from "./pricing";
+import { canReview } from "./reviews";
 
 const stage = (booking: Booking, today: string) => {
   if (booking.status !== "confirmed") return booking.status;
@@ -32,6 +36,16 @@ export const guideAvailableAt = async (
   return booking.guideSentAt && booking.guideSentAt < automatic
     ? booking.guideSentAt
     : automatic;
+};
+
+// Staff can open the guide without an ID by sending it themselves.
+export const waitsForId = async (booking: Booking) => {
+  if (booking.guideSentAt || !canEncrypt()) return false;
+  if (!(await getRules()).requireId) return false;
+  return !(await IdDocumentsModel.exists({
+    guestId: booking.guestId,
+    status: "accepted",
+  }));
 };
 
 export const toChangeView = (request: ChangeRequest) => ({
@@ -135,6 +149,7 @@ export const toGuestBooking = async (req: Request, booking: Booking) => {
     apartment?.details.find((item) => item.lang === lang) ??
     apartment?.details[0];
   const confirmed = booking.status === "confirmed";
+  const review = await ReviewsModel.findOne({ bookingId: booking._id });
   return {
     ...summary(req, booking, apartment, changes.get(booking.id)),
     ...money(booking),
@@ -147,6 +162,11 @@ export const toGuestBooking = async (req: Request, booking: Booking) => {
       confirmed && apartment?.checkInGuide?.enabled !== false
         ? await guideAvailableAt(booking, apartment ?? null)
         : null,
+    idRequired: confirmed && (await waitsForId(booking)),
+    canReview: canReview(booking) && !review,
+    review: review
+      ? { rating: review.rating, text: review.text, status: review.status }
+      : null,
   };
 };
 

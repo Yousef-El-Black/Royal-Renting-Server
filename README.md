@@ -1,6 +1,6 @@
 # Royal Renting Server
 
-An Express and TypeScript API for the Royal Rent app and its dashboard: guest and staff sign-in, onboarding screens, apartments, bookings, the calendar and car rentals.
+An Express and TypeScript API for the Royal Rent app and its dashboard: guest and staff sign-in, onboarding screens, apartments, bookings, the calendar, car rentals, guest accounts and reviews.
 
 ## Requirements
 
@@ -22,6 +22,7 @@ Copy `.env.example` to `.env` and fill it in. `.env` is ignored by Git and must 
 | `PORT` | HTTP port for the API | `3000` |
 | `DB_URI` | MongoDB connection URI | `mongodb://localhost:27017/myapp` |
 | `JWT_SECRET` | Long random secret that signs sessions. **Required**, the server doesn't start without it | none |
+| `DATA_ENCRYPTION_KEY` | Long random secret that encrypts ID photos. Keep a copy: the photos can't be opened without it. Until it is set, guests can't upload an ID and the check-in guide doesn't wait for one | none |
 | `TRUST_PROXY_HOPS` | Number of proxies in front of the server, so sign-in limits see each visitor's own address | `1` |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` | Account that sends emails. Without a host, emails are printed to the console in development and refused when `NODE_ENV=production` | port `587` |
 | `EMAIL_FROM` | Sender of the emails | `Royal Rent <no-reply@localhost>` |
@@ -100,7 +101,7 @@ When testing from a phone or emulator, replace `localhost` with an address that 
 | `PUT` | `/api/apartments/:id` | `listings:edit`: update an apartment by ID |
 | `DELETE` | `/api/apartments/:id` | `listings:edit`: delete an apartment by ID |
 
-Bookings and cars have their own tables under [Bookings](#bookings) and [Cars](#cars).
+Bookings and cars have their own tables under [Bookings](#bookings) and [Cars](#cars). Favorites, reviews, ID documents and accounts are under [Guests](#guests).
 
 ## Signing in
 
@@ -323,7 +324,7 @@ Refunds are recorded with the status `pending`. The money isn't sent back automa
 
 ### Booking rules
 
-The dashboard can change all of these: `checkInTime`, `checkOutTime`, `guideHoursBefore`, `minStay`, `maxStay`, `maxDaysAhead`, `paymentMinutes`, `serviceFee`, `freeCancelHours`, `lateCancelNights`, `autoRefund`, `changeHours`, `extendUntilTime` and `autoApproveExtensions`, and for cars `carMinDays`, `carHoursFrom`, `carHoursTo` (`00:00` is midnight), `airportFee`, `driverDetailsHours`, `carFreeCancelHours` and `carLateCancelDays`. The defaults come from the "Times and rules" page. An apartment's own check-in guide times win over the general ones.
+The dashboard can change all of these: `checkInTime`, `checkOutTime`, `guideHoursBefore`, `minStay`, `maxStay`, `maxDaysAhead`, `paymentMinutes`, `serviceFee`, `freeCancelHours`, `lateCancelNights`, `autoRefund`, `changeHours`, `extendUntilTime`, `autoApproveExtensions`, `requireId` and `autoPublishReviews`, and for cars `carMinDays`, `carHoursFrom`, `carHoursTo` (`00:00` is midnight), `airportFee`, `driverDetailsHours`, `carFreeCancelHours` and `carLateCancelDays`. The defaults come from the "Times and rules" page. An apartment's own check-in guide times win over the general ones.
 
 ## Cars
 
@@ -384,6 +385,42 @@ A rental is priced per started day of 24 hours. The airport fee is added once wh
 The list's tabs are `all`, `awaiting_payment`, `needs_driver`, `confirmed`, `in_progress`, `completed`, `cancel_requested` and `cancelled`.
 
 A block's `reason` is `maintenance`, `outside_booking` or `other`.
+
+## Guests
+
+### App
+
+All of these need a guest's token, except reading reviews.
+
+| Method | Endpoint | Description |
+| --- | --- | --- |
+| `GET` | `/api/favorites` | Saved apartments |
+| `PUT`, `DELETE` | `/api/favorites/:apartmentId` | Save or remove an apartment |
+| `GET` | `/api/apartments/:id/reviews?sort=newest` | Published reviews: `newest`, `highest`, `lowest` or `photos` |
+| `POST` | `/api/bookings/:id/review` | Review a stay after check-out: `rating`, `liked`, `text`, and up to 5 `photos` as a form |
+| `GET` | `/api/guests/me/id` | ID status: `not_uploaded`, `pending`, `accepted` or `declined` with a reason |
+| `POST` | `/api/guests/me/id` | Upload an ID as a form: `type`, `front`, and `back` for a national ID |
+| `PUT` | `/api/guests/me/photo` | Change the profile photo, in the `image` field |
+| `DELETE` | `/api/guests/me` | Delete the account. Upcoming bookings must be cancelled first |
+
+`liked` is a list of `cleanliness`, `location`, `quietness`, `communication` and `appliances`.
+
+The check-in guide opens only after the ID is accepted, unless staff send it themselves or turn off `requireId`. A booking says so with `idRequired`.
+
+Deleting an account removes the person's details, ID, favorites and reviews. Their bookings stay without a name, for accounting.
+
+### Dashboard
+
+| Method | Endpoint | Description |
+| --- | --- | --- |
+| `GET` | `/api/guests/manage?tab=&q=` | `bookings:manage`: accounts: `all`, `new`, `returning` or `blocked` |
+| `GET`, `PATCH` | `/api/guests/manage/:id` | `bookings:manage`: profile. Change details, `notes` or `status` |
+| `DELETE` | `/api/guests/manage/:id` | `settings:manage`: delete, with the guest's name in `confirmName` |
+| `GET` | `/api/id-documents?tab=pending` | `ids:review`: `pending`, `accepted` or `declined` |
+| `GET` | `/api/id-documents/:id/photos/front` | `ids:review`: a decrypted photo, `front` or `back` |
+| `POST` | `/api/id-documents/:id/accept`, `/decline` | `ids:review`: decide. Send the document's `uploadedAt`, and a `reason` to decline |
+| `GET` | `/api/reviews/manage?tab=pending` | `content:edit`: `pending`, `published` or `hidden`, with the rating breakdown |
+| `PATCH` | `/api/reviews/manage/:id` | `content:edit`: change the `status` to `published` or `hidden`, or write a `reply` |
 
 ## Project scripts
 

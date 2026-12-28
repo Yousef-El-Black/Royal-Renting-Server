@@ -19,6 +19,7 @@ import {
 import {
   guideAvailableAt,
   toBookingList,
+  waitsForId,
   toChangeView,
   toGuestBooking,
 } from "../utils/bookingViews";
@@ -135,6 +136,11 @@ export const getGuideController = async (req: Request, res: Response) => {
   }
   if (new Date() > departureTime(booking)) {
     throw new HttpError(410, "This stay has ended");
+  }
+  if (await waitsForId(booking)) {
+    throw new HttpError(409, "Your ID must be accepted first", {
+      idRequired: true,
+    });
   }
   await BookingsModel.updateOne(
     { _id: booking._id },

@@ -11,8 +11,11 @@ import carBookingsRouter from "./routes/carBookings.routes";
 import carsRouter from "./routes/cars.routes";
 import carTypesRouter from "./routes/carTypes.routes";
 import driversRouter from "./routes/drivers.routes";
+import favoritesRouter from "./routes/favorites.routes";
 import guestsRouter from "./routes/guests.routes";
+import idDocumentsRouter from "./routes/idDocuments.routes";
 import imagesRouter from "./routes/images.routes";
+import reviewsRouter from "./routes/reviews.routes";
 import staffRouter from "./routes/staff.routes";
 
 const mainRouter: IRouter = Router();
@@ -46,5 +49,11 @@ mainRouter.use("/car-types", carTypesRouter);
 mainRouter.use("/car-bookings", carBookingsRouter);
 
 mainRouter.use("/drivers", driversRouter);
+
+mainRouter.use("/favorites", favoritesRouter);
+
+mainRouter.use("/reviews", reviewsRouter);
+
+mainRouter.use("/id-documents", idDocumentsRouter);
 
 export default mainRouter;

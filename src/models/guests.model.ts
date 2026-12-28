@@ -15,6 +15,9 @@ const GuestsSchema = new Schema(
     language: { type: String, enum: ["ar", "en"], default: "en" },
     offersOptIn: { type: Boolean, default: false },
     status: { type: String, enum: ["active", "blocked"], default: "active" },
+    photoId: Schema.Types.ObjectId,
+    // Written by staff, never shown to the guest.
+    notes: { type: String, trim: true, default: "" },
     lastSeenAt: Date,
   },
   { timestamps: true },
