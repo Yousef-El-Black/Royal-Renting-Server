@@ -1,6 +1,6 @@
 # Royal Renting Server
 
-An Express and TypeScript API for the Royal Rent app and its dashboard: guest and staff sign-in, onboarding screens and apartments.
+An Express and TypeScript API for the Royal Rent app and its dashboard: guest and staff sign-in, onboarding screens, apartments, bookings and the calendar.
 
 ## Requirements
 
@@ -84,6 +84,7 @@ When testing from a phone or emulator, replace `localhost` with an address that 
 | `PUT` | `/api/preferences/onboarding/:id` | `content:edit`: change a screen's text, image, order or visibility |
 | `GET` | `/api/apartments/search` | Search with filters, order, pages and total |
 | `GET` | `/api/apartments/:id/quote` | Price a stay for chosen dates |
+| `GET` | `/api/apartments/:id/availability?from=&to=` | Nights that are taken, for the date picker |
 | `GET` | `/api/apartments/manage`, `/api/apartments/manage/:id` | `listings:edit`: full data, including hidden apartments |
 | `PUT` | `/api/apartments/order` | `listings:edit`: save the order in the app (`{ "ids": [] }`) |
 | `GET` | `/api/areas`, `/api/amenities` | Lists for the app's search and filters |
@@ -98,6 +99,8 @@ When testing from a phone or emulator, replace `localhost` with an address that 
 | `GET` | `/api/apartments/:id` | Retrieve an apartment by ID |
 | `PUT` | `/api/apartments/:id` | `listings:edit`: update an apartment by ID |
 | `DELETE` | `/api/apartments/:id` | `listings:edit`: delete an apartment by ID |
+
+Bookings have their own tables under [Bookings](#bookings).
 
 ## Signing in
 
@@ -254,6 +257,7 @@ GET /api/apartments/search?areaId=...&guests=2&minPrice=1500&maxPrice=6000&bedro
 | `minPrice`, `maxPrice` | Normal night price |
 | `minArea`, `maxArea` | Size in m² |
 | `bedrooms` | Exact number; `4` means 4 or more |
+| `checkIn`, `checkOut` | Only apartments that are free for these dates |
 | `guests`, `minRating`, `featured` | Capacity, rating, and `true` for "Top picks" |
 | `sort` | `recommended`, `price_asc`, `price_desc`, `rating`, or `nearest` with `lat` and `lng` |
 
@@ -265,7 +269,61 @@ Returns `{ total, page, pages, apartments }`. `GET /api/apartments` and `/filter
 GET /api/apartments/:id/quote?checkIn=2026-12-24&checkOut=2026-12-27&guests=2
 ```
 
-Returns the price of each night and the `total`. It checks the minimum stay, the capacity and paused bookings, but not yet whether the dates are free.
+Returns the price of each night, the `subtotal`, the `serviceFee` and the `total`. It applies the booking rules, the capacity and paused bookings, and returns `409` when a night is taken.
+
+## Bookings
+
+Dates are plain days in Cairo, such as `2026-12-24`. The check-out day is not a booked night, so another guest can arrive on it.
+
+1. The app creates a booking. Its nights are held and its status is `awaiting_payment` until `holdExpiresAt` (30 minutes by default). A guest can have 3 unpaid bookings at a time.
+2. When the payment is confirmed, the status becomes `confirmed` and a door code is created. Online payment isn't connected yet, so staff confirm payments from the dashboard.
+3. Without a payment, the booking becomes `expired` and its nights are free again. This also applies to unpaid bookings that staff create.
+
+Two bookings can't take the same night, even when they arrive at the same moment: the database accepts each night of an apartment once, and the second request gets `409`.
+
+### App
+
+These need a guest's token. A guest sees only their own bookings.
+
+| Method | Endpoint | Description |
+| --- | --- | --- |
+| `POST` | `/api/bookings` | Book: `{ apartmentId, checkIn, checkOut, adults }` |
+| `GET` | `/api/bookings?tab=upcoming` | My bookings: `upcoming`, `past` or `cancelled` |
+| `GET` | `/api/bookings/:id` | One booking |
+| `GET` | `/api/bookings/:id/guide` | Address, Wi-Fi and door code. `409` with `availableAt` before it opens |
+| `GET` | `/api/bookings/:id/cancellation` | The fee and refund if the guest cancels now |
+| `POST` | `/api/bookings/:id/cancel` | Cancel an unpaid booking at once, or ask to cancel a paid one (`202`) |
+| `POST` | `/api/bookings/:id/changes/preview` | Price new dates: `{ "type": "extend", "checkOut" }` or `{ "type": "dates", "checkIn", "checkOut" }` |
+| `POST` | `/api/bookings/:id/changes` | Ask for these dates |
+| `PATCH` | `/api/bookings/:id/guests` | Change the number of guests |
+
+Nights that were already booked keep their price when dates change. If the new dates cost more, the approved change waits for the difference to be paid and holds the extra nights meanwhile. If they cost less, the difference is recorded as a refund.
+
+### Dashboard
+
+| Method | Endpoint | Description |
+| --- | --- | --- |
+| `GET`, `POST` | `/api/bookings/manage` | List and search bookings, or add one from a phone call |
+| `GET` | `/api/bookings/manage/:id` | Full booking with its activity |
+| `POST` | `/api/bookings/manage/:id/confirm-payment` | Record a payment |
+| `POST` | `/api/bookings/manage/:id/cancel` | Cancel. A paid booking needs `refunds:approve` |
+| `POST` | `/api/bookings/manage/:id/changes` | Change the dates |
+| `POST` | `/api/bookings/manage/:id/send-guide` | Open the check-in guide now |
+| `PUT` | `/api/bookings/manage/:id/door-code` | Create a door code, or set one |
+| `GET` | `/api/bookings/manage/changes` | Requests to extend, change dates or cancel |
+| `POST` | `/api/bookings/manage/changes/:id/approve`, `/decline`, `/confirm-payment` | Answer a request, or record the payment of its difference |
+| `GET` | `/api/calendar?from=&to=` | Bookings and blocked dates of every apartment |
+| `POST` | `/api/calendar/blocks` | Block dates: `{ apartmentId, from, to, reason }`, where `to` is the first free day |
+| `DELETE` | `/api/calendar/blocks/:id` | Free blocked dates |
+| `GET`, `PUT` | `/api/booking-rules` | Read the rules, or change them with `settings:manage` |
+
+A block's `reason` is `maintenance`, `website_booking`, `owner_stay` or `other`. Bookings made on the website don't arrive here by themselves: block their dates with `website_booking`.
+
+Refunds are recorded with the status `pending`. The money isn't sent back automatically yet.
+
+### Booking rules
+
+The dashboard can change all of these: `checkInTime`, `checkOutTime`, `guideHoursBefore`, `minStay`, `maxStay`, `maxDaysAhead`, `paymentMinutes`, `serviceFee`, `freeCancelHours`, `lateCancelNights`, `autoRefund`, `changeHours`, `extendUntilTime` and `autoApproveExtensions`. The defaults come from the "Times and rules" page. An apartment's own check-in guide times win over the general ones.
 
 ## Project scripts
 

@@ -44,14 +44,18 @@ export const requireGuest: RequestHandler = async (req, _res, next) => {
   next();
 };
 
+export const can = (staff: Staff, permission: Permission) =>
+  ROLE_PERMISSIONS[staff.role].includes(permission);
+
+// With several permissions, having one of them is enough.
 export const requireStaff =
-  (permission?: Permission): RequestHandler =>
+  (...anyOf: Permission[]): RequestHandler =>
   async (req, _res, next) => {
     const staff = await StaffModel.findById(await readAccountId(req, "staff"));
     if (!staff || staff.status !== "active") {
       throw new HttpError(401, "Please sign in again");
     }
-    if (permission && !ROLE_PERMISSIONS[staff.role].includes(permission)) {
+    if (anyOf.length && !anyOf.some((permission) => can(staff, permission))) {
       throw new HttpError(403, "You don't have access to this");
     }
     req.staff = staff;

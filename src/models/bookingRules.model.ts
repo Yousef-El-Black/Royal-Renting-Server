@@ -1,0 +1,34 @@
+import { Schema, model, InferSchemaType } from "mongoose";
+
+// "Times and rules" in the app dashboard. One document holds them all.
+const BookingRulesSchema = new Schema(
+  {
+    _id: { type: String, default: "rules" },
+    checkInTime: { type: String, default: "14:00" },
+    checkOutTime: { type: String, default: "12:00" },
+    guideHoursBefore: { type: Number, default: 24 },
+    minStay: { type: Number, default: 1 },
+    maxStay: { type: Number, default: 90 },
+    maxDaysAhead: { type: Number, default: 365 },
+    paymentMinutes: { type: Number, default: 30 },
+    serviceFee: { type: Number, default: 0 },
+    freeCancelHours: { type: Number, default: 48 },
+    lateCancelNights: { type: Number, default: 1 },
+    // When off, cancelling a paid booking waits for approval.
+    autoRefund: { type: Boolean, default: false },
+    changeHours: { type: Number, default: 48 },
+    // Time on the check-out day until which a stay can be extended.
+    extendUntilTime: { type: String, default: "10:00" },
+    autoApproveExtensions: { type: Boolean, default: false },
+  },
+  { timestamps: true },
+);
+
+export type BookingRules = InferSchemaType<typeof BookingRulesSchema>;
+
+const BookingRulesModel = model("BookingRules", BookingRulesSchema);
+
+export const getRules = async () =>
+  (await BookingRulesModel.findById("rules")) ?? new BookingRulesModel();
+
+export default BookingRulesModel;

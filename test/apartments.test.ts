@@ -165,7 +165,6 @@ describe("Apartments", () => {
     expect(res.body.apartment.checkInGuide).toMatchObject({
       wifiName: "RR",
       wifiPassword: "secret",
-      checkInTime: "14:00",
     });
   });
 

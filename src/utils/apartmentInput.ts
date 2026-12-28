@@ -6,7 +6,7 @@ import { isDay } from "./pricing";
 export const day = z.string().refine(isDay, "Use a date like 2026-12-24");
 const egp = z.number().int().positive().max(10_000_000);
 const text = (max: number) => z.string().trim().max(max);
-const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use a time like 14:00");
+export const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use a time like 14:00");
 const lang = z.string().trim().min(2).max(10);
 
 const seasonalPrices = z
@@ -73,9 +73,9 @@ const fields = z.object({
       enabled: z.boolean(),
       wifiName: text(100),
       wifiPassword: text(100),
-      checkInTime: time,
-      checkOutTime: time,
-      sendHoursBefore: z.number().int().min(0).max(168),
+      checkInTime: time.nullable(),
+      checkOutTime: time.nullable(),
+      sendHoursBefore: z.number().int().min(0).max(168).nullable(),
     })
     .partial(),
   visible: z.boolean(),
@@ -128,6 +128,8 @@ export const searchQuery = z
     ),
     lat: optional(z.coerce.number().min(-90).max(90)),
     lng: optional(z.coerce.number().min(-180).max(180)),
+    checkIn: optional(day),
+    checkOut: optional(day),
     page: optional(number.int().min(1)),
     limit: optional(number.int().min(1).max(50)),
   })
@@ -136,6 +138,11 @@ export const searchQuery = z
       query.sort !== "nearest" ||
       (query.lat !== undefined && query.lng !== undefined),
     { path: ["lat"], message: "Sorting by nearest needs lat and lng" },
+  )
+  .refine(
+    ({ checkIn, checkOut }) =>
+      (!checkIn && !checkOut) || (checkIn && checkOut && checkIn < checkOut),
+    { path: ["checkOut"], message: "Send both dates, check-out after check-in" },
   );
 
 export type SearchQuery = z.infer<typeof searchQuery>;

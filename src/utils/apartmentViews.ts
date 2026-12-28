@@ -1,6 +1,7 @@
 import { Request } from "express";
 import AmenitiesModel from "../models/amenities.model";
 import { Apartment } from "../models/apartments.model";
+import { getRules } from "../models/bookingRules.model";
 import AreasModel from "../models/areas.model";
 import { approximate } from "./apartmentSearch";
 import { imageUrl } from "./images";
@@ -17,7 +18,8 @@ const photosWithUrls = (req: Request, apartment: Apartment) =>
 // What guests see: never the address, exact position or Wi-Fi details.
 export const toGuestView = async (req: Request, apartments: Apartment[]) => {
   const lang = requestLanguage(req);
-  const [areas, amenities] = await Promise.all([
+  const [rules, areas, amenities] = await Promise.all([
+    getRules(),
     AreasModel.find({ _id: { $in: apartments.map((a) => a.areaId) } }),
     AmenitiesModel.find({
       _id: { $in: apartments.flatMap((a) => a.amenityIds) },
@@ -75,8 +77,8 @@ export const toGuestView = async (req: Request, apartments: Apartment[]) => {
         average: apartment.ratingAverage,
         count: apartment.ratingCount,
       },
-      checkInTime: apartment.checkInGuide?.checkInTime,
-      checkOutTime: apartment.checkInGuide?.checkOutTime,
+      checkInTime: apartment.checkInGuide?.checkInTime ?? rules.checkInTime,
+      checkOutTime: apartment.checkInGuide?.checkOutTime ?? rules.checkOutTime,
       featured: apartment.featured,
       guestFavourite: apartment.guestFavourite,
       bookingsPaused: apartment.bookingsPaused,

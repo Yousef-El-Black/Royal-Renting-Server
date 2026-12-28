@@ -67,9 +67,10 @@ const ApartmentsSchema = new Schema(
       enabled: { type: Boolean, default: true },
       wifiName: { type: String, default: "" },
       wifiPassword: { type: String, default: "" },
-      checkInTime: { type: String, default: "14:00" },
-      checkOutTime: { type: String, default: "12:00" },
-      sendHoursBefore: { type: Number, default: 24 },
+      // Empty means the general rules apply.
+      checkInTime: String,
+      checkOutTime: String,
+      sendHoursBefore: Number,
     },
 
     visible: { type: Boolean, default: true },

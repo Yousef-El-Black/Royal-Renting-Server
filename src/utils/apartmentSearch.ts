@@ -2,6 +2,8 @@ import { QueryFilter } from "mongoose";
 import ApartmentsModel, { Apartment } from "../models/apartments.model";
 import AreasModel from "../models/areas.model";
 import { SearchQuery } from "./apartmentInput";
+import { busyApartments } from "./nights";
+import { countNights } from "./pricing";
 
 const escapeRegex = (text: string) =>
   text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -35,6 +37,14 @@ export const buildFilter = async (query: SearchQuery) => {
   if (query.amenities) filter.amenityIds = { $all: query.amenities };
   if (query.featured) {
     filter.featured = query.featured === "true" ? true : { $ne: true };
+  }
+  if (query.checkIn && query.checkOut) {
+    filter._id = { $nin: await busyApartments(query.checkIn, query.checkOut) };
+    filter.bookingsPaused = { $ne: true };
+    // "Not greater than" also keeps apartments saved without a minimum stay.
+    filter.minStay = {
+      $not: { $gt: countNights(query.checkIn, query.checkOut) },
+    };
   }
   if (query.q) {
     const text = { $regex: escapeRegex(query.q), $options: "i" };
