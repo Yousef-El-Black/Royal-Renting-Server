@@ -1,13 +1,13 @@
 import bcrypt from "bcrypt";
 import { Request, Response } from "express";
 import { z } from "zod";
-import { ROLE_PERMISSIONS } from "../config/roles";
 import GuestsModel, { Guest } from "../models/guests.model";
 import StaffModel, { Staff } from "../models/staff.model";
 import { hashToken } from "../utils/crypto";
 import { sendPasswordReset, sendSignInCode } from "../utils/email";
 import { HttpError } from "../utils/httpError";
 import { requestLanguage } from "../utils/locale";
+import { findRole } from "../utils/roles";
 import {
   LONG_SESSION_SECONDS,
   SHORT_SESSION_SECONDS,
@@ -56,15 +56,20 @@ export const toGuestResponse = (guest: Guest) => ({
   profileComplete: Boolean(guest.fullName),
 });
 
-export const toStaffResponse = (staff: Staff) => ({
-  id: staff.id,
-  name: staff.name,
-  email: staff.email,
-  role: staff.role,
-  permissions: ROLE_PERMISSIONS[staff.role],
-  status: staff.status,
-  lastSignInAt: staff.lastSignInAt ?? null,
-});
+export const toStaffResponse = async (staff: Staff) => {
+  const role = await findRole(staff.role);
+  return {
+    id: staff.id,
+    name: staff.name,
+    email: staff.email,
+    role: staff.role,
+    // Only for added roles. The dashboard translates the original ones.
+    roleName: role?.name ?? null,
+    permissions: role?.permissions ?? [],
+    status: staff.status,
+    lastSignInAt: staff.lastSignInAt ?? null,
+  };
+};
 
 const sendCode = async (
   key: string,
@@ -178,7 +183,7 @@ export const verifyStaffCodeController = async (
     staff._id,
     challenge.remember ? LONG_SESSION_SECONDS : SHORT_SESSION_SECONDS,
   );
-  res.json({ ...tokens, staff: toStaffResponse(staff) });
+  res.json({ ...tokens, staff: await toStaffResponse(staff) });
 };
 
 // Staff: Forgot Password Controller

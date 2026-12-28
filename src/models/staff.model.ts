@@ -1,5 +1,4 @@
 import { Schema, model, InferSchemaType, HydratedDocument } from "mongoose";
-import { STAFF_ROLES } from "../config/roles";
 
 const StaffSchema = new Schema(
   {
@@ -11,7 +10,8 @@ const StaffSchema = new Schema(
       trim: true,
       lowercase: true,
     },
-    role: { type: String, enum: STAFF_ROLES, required: true },
+    // A name from config/roles.ts, or the id of a role added in the dashboard.
+    role: { type: String, required: true },
     status: {
       type: String,
       enum: ["invited", "active", "disabled"],

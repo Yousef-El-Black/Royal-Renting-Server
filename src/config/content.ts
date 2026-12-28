@@ -368,8 +368,8 @@ export const CONTENT = {
           en: "When will I get my refund if I cancel?",
         },
         answer: {
-          ar: "الإلغاء مجاني حتى {freeCancelHours} ساعة قبل الوصول، ويعود المبلغ إلى نفس وسيلة الدفع خلال 5 إلى 10 أيام عمل.",
-          en: "Cancelling is free up to {freeCancelHours} hours before arrival. The money goes back to the same payment method in 5 to 10 working days.",
+          ar: "الإلغاء مجاني حتى {freeCancelHours} ساعة قبل الوصول، ويعود المبلغ إلى نفس وسيلة الدفع خلال {refundDaysFrom} إلى {refundDaysTo} أيام عمل.",
+          en: "Cancelling is free up to {freeCancelHours} hours before arrival. The money goes back to the same payment method in {refundDaysFrom} to {refundDaysTo} working days.",
         },
       },
       {
