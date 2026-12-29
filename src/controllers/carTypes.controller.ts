@@ -3,12 +3,11 @@ import { z } from "zod";
 import CarsModel from "../models/cars.model";
 import CarTypesModel from "../models/carTypes.model";
 import { HttpError } from "../utils/httpError";
-import { requestLanguage } from "../utils/locale";
+import { localText, pickText, requestLanguage } from "../utils/locale";
 import { objectId } from "../utils/objectId";
 
-const text = z.string().trim().min(1).max(100);
-const body = z.object({
-  name: z.object({ ar: text, en: text }),
+export const carTypeBody = z.object({
+  name: localText(100, 1),
   visible: z.boolean().optional(),
   sortOrder: z.number().int().min(0).optional(),
 });
@@ -26,17 +25,20 @@ export const getCarTypesController = async (req: Request, res: Response) => {
     sortOrder: 1,
     _id: 1,
   });
-  res.json(types.map(({ _id, name }) => ({ _id, name: name?.[lang] })));
+  res.json(types.map(({ _id, name }) => ({ _id, name: pickText(name, lang) })));
 };
 
 // Get Car Types for the Dashboard Controller
-export const manageCarTypesController = async (_req: Request, res: Response) => {
+export const manageCarTypesController = async (
+  _req: Request,
+  res: Response,
+) => {
   res.json(await CarTypesModel.find().sort({ sortOrder: 1, _id: 1 }));
 };
 
 // Create Car Type Controller
 export const createCarTypeController = async (req: Request, res: Response) => {
-  const input = body.parse(req.body);
+  const input = carTypeBody.parse(req.body);
   const sortOrder = await CarTypesModel.countDocuments();
   res.status(201).json(await CarTypesModel.create({ sortOrder, ...input }));
 };
@@ -45,7 +47,7 @@ export const createCarTypeController = async (req: Request, res: Response) => {
 export const updateCarTypeController = async (req: Request, res: Response) => {
   const type = await CarTypesModel.findByIdAndUpdate(
     findId(req),
-    { $set: body.partial().parse(req.body) },
+    { $set: carTypeBody.partial().parse(req.body) },
     { returnDocument: "after" },
   );
   if (!type) throw new HttpError(404, "Car type not found");

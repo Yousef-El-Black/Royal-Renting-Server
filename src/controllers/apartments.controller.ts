@@ -24,6 +24,7 @@ import { objectId } from "../utils/objectId";
 import { takenNights } from "../utils/nights";
 import { countNights, priceStay, todayInCairo } from "../utils/pricing";
 import { checkStay } from "../utils/stayRules";
+import { headerLanguage } from "../utils/locale";
 
 const PAGE_SIZE = 10;
 
@@ -88,8 +89,6 @@ const applyInput = (
   });
 };
 
-const requestLocale = (req: Request) => req.get("X-Locale")?.trim() || "en";
-
 const photoIds = (apartment: Apartment) =>
   apartment.photos.map((photo) => photo.imageId as Types.ObjectId);
 
@@ -104,7 +103,7 @@ export const createApartmentController = async (
     // New apartments go last in the app until staff reorder them.
     sortOrder: await ApartmentsModel.countDocuments(),
   });
-  applyInput(apartment, input, requestLocale(req));
+  applyInput(apartment, input, headerLanguage(req));
   await apartment.save();
   res.status(201).json({
     message: "Apartment created successfully",
@@ -168,15 +167,15 @@ export const getApartmentByIdController = async (
   res.json(view);
 };
 
+export const quoteApartmentQuery = z.object({
+  checkIn: day,
+  checkOut: day,
+  guests: z.coerce.number().int().min(1).default(1),
+});
+
 // Price a Stay Controller
 export const quoteApartmentController = async (req: Request, res: Response) => {
-  const { checkIn, checkOut, guests } = z
-    .object({
-      checkIn: day,
-      checkOut: day,
-      guests: z.coerce.number().int().min(1).default(1),
-    })
-    .parse(req.query);
+  const { checkIn, checkOut, guests } = quoteApartmentQuery.parse(req.query);
   const apartment = await findApartment(req.params.id, VISIBLE);
   const rules = await getRules();
   checkStay(apartment, rules, { checkIn, checkOut, guests });
@@ -198,12 +197,14 @@ export const quoteApartmentController = async (req: Request, res: Response) => {
   });
 };
 
+export const getAvailabilityQuery = z.object({ from: day, to: day });
+
 // Get Taken Nights Controller (for the app's date picker)
 export const getAvailabilityController = async (
   req: Request,
   res: Response,
 ) => {
-  const { from, to } = z.object({ from: day, to: day }).parse(req.query);
+  const { from, to } = getAvailabilityQuery.parse(req.query);
   if (countNights(from, to) < 1 || countNights(from, to) > 400) {
     throw new HttpError(400, "Choose a period of 1 to 400 days");
   }
@@ -217,15 +218,17 @@ export const getAvailabilityController = async (
   });
 };
 
+export const manageApartmentsQuery = z.object({
+  status: z.enum(["all", "live", "hidden"]).default("all"),
+});
+
 // Get Apartments for the Dashboard Controller
 export const manageApartmentsController = async (
   req: Request,
   res: Response,
 ) => {
   const query = searchQuery.parse(req.query);
-  const { status } = z
-    .object({ status: z.enum(["all", "live", "hidden"]).default("all") })
-    .parse(req.query);
+  const { status } = manageApartmentsQuery.parse(req.query);
   const limit = query.limit ?? PAGE_SIZE;
   const filter = await buildFilter(query);
   const hidden = { visible: false };
@@ -256,12 +259,14 @@ export const manageApartmentController = async (
   res.json(toStaffView(req, await findApartment(req.params.id)));
 };
 
+export const orderApartmentsBody = z.object({ ids: z.array(objectId).min(1) });
+
 // Order Apartments in the App Controller
 export const orderApartmentsController = async (
   req: Request,
   res: Response,
 ) => {
-  const { ids } = z.object({ ids: z.array(objectId).min(1) }).parse(req.body);
+  const { ids } = orderApartmentsBody.parse(req.body);
   await ApartmentsModel.bulkWrite(
     ids.map((_id, sortOrder) => ({
       updateOne: { filter: { _id }, update: { $set: { sortOrder } } },
@@ -279,7 +284,7 @@ export const updateApartmentController = async (
   const apartment = await findApartment(req.params.id);
   await checkReferences(input);
   const oldPhotos = photoIds(apartment);
-  applyInput(apartment, input, requestLocale(req));
+  applyInput(apartment, input, headerLanguage(req));
   await apartment.save();
   const kept = new Set(photoIds(apartment).map(String));
   await deleteUnusedImages(oldPhotos.filter((id) => !kept.has(String(id))));

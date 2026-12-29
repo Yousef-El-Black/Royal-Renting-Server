@@ -3,7 +3,7 @@ import AppVisitsModel from "../models/appVisits.model";
 import AreasModel from "../models/areas.model";
 import BookingsModel from "../models/bookings.model";
 import CarBookingsModel from "../models/carBookings.model";
-import { Language } from "./locale";
+import { Language, pickText } from "./locale";
 import { Period, between } from "./periods";
 import {
   MOVED,
@@ -55,7 +55,9 @@ const revenueBySource = async (period: Period, language: Language) => {
         $group: {
           _id: {
             type: "$bookingType",
-            unitId: { $cond: [{ $eq: ["$bookingType", "car"] }, null, "$unitId"] },
+            unitId: {
+              $cond: [{ $eq: ["$bookingType", "car"] }, null, "$unitId"],
+            },
           },
           amount: { $sum: SIGNED_AMOUNT },
         },
@@ -78,7 +80,7 @@ const revenueBySource = async (period: Period, language: Language) => {
         // "other" is an apartment without an area, or one that was deleted.
         type: key === "cars" ? "cars" : area ? "area" : "other",
         areaId: area?._id ?? null,
-        name: area?.name?.[language] ?? null,
+        name: pickText(area?.name, language) || null,
         amount,
       };
     })
@@ -145,14 +147,16 @@ export const buildReport = async (
 ) => {
   const at = between(current);
   const before = between(previous);
-  const [money, previousMoney, sold, sources, methods, use] = await Promise.all([
-    totalsByStatus(at.$gte, at.$lt),
-    totalsByStatus(before.$gte, before.$lt),
-    soldBookings(current),
-    revenueBySource(current, language),
-    paymentMethods(current),
-    appUse(current),
-  ]);
+  const [money, previousMoney, sold, sources, methods, use] = await Promise.all(
+    [
+      totalsByStatus(at.$gte, at.$lt),
+      totalsByStatus(before.$gte, before.$lt),
+      soldBookings(current),
+      revenueBySource(current, language),
+      paymentMethods(current),
+      appUse(current),
+    ],
+  );
   const nights = sold.stays.flatMap((booking) => booking.nights);
   const nightsValue = nights.reduce((sum, { price }) => sum + price, 0);
   return {

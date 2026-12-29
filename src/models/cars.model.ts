@@ -1,17 +1,13 @@
 import { Schema, model, InferSchemaType, HydratedDocument } from "mongoose";
-
-const translated = {
-  ar: { type: String, trim: true, default: "" },
-  en: { type: String, trim: true, default: "" },
-};
+import { localTextField } from "./localText";
 
 // Each document is one real car, so it can have one rental at a time.
 const CarsSchema = new Schema(
   {
-    name: translated,
+    name: localTextField,
     // A short line such as "Luxury sedan".
-    description: translated,
-    color: translated,
+    description: localTextField,
+    color: localTextField,
     typeId: {
       type: Schema.Types.ObjectId,
       ref: "CarTypes",
@@ -33,7 +29,7 @@ const CarsSchema = new Schema(
     priceWithDriver: Number,
     priceSelfDrive: Number,
     // "Price includes": insurance, delivery, daily distance.
-    includes: [{ _id: false, ...translated }],
+    includes: [localTextField],
 
     // The first photo is the cover.
     photoIds: [Schema.Types.ObjectId],

@@ -6,7 +6,7 @@ import { objectId } from "../utils/objectId";
 
 type OnboardingItem = { lang: string; visible?: boolean; sortOrder?: number };
 
-const updateBody = z
+export const updateOnboardingBody = z
   .object({
     image: z.string().trim().max(2000),
     title: z.string().trim().max(200),
@@ -75,11 +75,13 @@ export const getOnboardingPreferencesController = async (
       return res.status(200).json(preferences.onboarding);
     }
     // With a language: the screens the app shows, in order.
-    res.status(200).json(
-      (preferences.onboarding as OnboardingItem[])
-        .filter((item) => item.lang === lang && item.visible !== false)
-        .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)),
-    );
+    res
+      .status(200)
+      .json(
+        (preferences.onboarding as OnboardingItem[])
+          .filter((item) => item.lang === lang && item.visible !== false)
+          .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)),
+      );
   } catch (err) {
     res.status(500).json(err);
   }
@@ -114,7 +116,7 @@ export const updateOnboardingPreferencesController = async (
   res: Response,
 ) => {
   const id = findId(req);
-  const changes = Object.entries(updateBody.parse(req.body)).map(
+  const changes = Object.entries(updateOnboardingBody.parse(req.body)).map(
     ([field, value]) => [`onboarding.$.${field}`, value],
   );
   const preferences = await PreferencesModel.findOneAndUpdate(

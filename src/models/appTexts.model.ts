@@ -1,4 +1,5 @@
 import { Schema, model, InferSchemaType } from "mongoose";
+import { localTextField } from "./localText";
 
 export const TEXT_SECTIONS = [
   "welcome",
@@ -12,11 +13,6 @@ export const TEXT_SECTIONS = [
   "buttons",
 ] as const;
 
-const words = {
-  ar: { type: String, default: "" },
-  en: { type: String, default: "" },
-};
-
 // Every word in the app. The list itself comes from the app, by import.
 const AppTextsSchema = new Schema(
   {
@@ -27,10 +23,10 @@ const AppTextsSchema = new Schema(
     name: { type: String, required: true },
     place: { type: String, default: "" },
     sortOrder: { type: Number, default: 0 },
-    original: words,
-    published: words,
+    original: localTextField,
+    published: localTextField,
     // Exists only while a change waits to be published.
-    draft: { type: new Schema(words, { _id: false }) },
+    draft: localTextField,
   },
   { timestamps: true },
 );

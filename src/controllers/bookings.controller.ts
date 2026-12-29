@@ -24,7 +24,7 @@ import {
   toGuestBooking,
 } from "../utils/bookingViews";
 import { HttpError } from "../utils/httpError";
-import { requestLanguage } from "../utils/locale";
+import { pickDetail, requestLanguage } from "../utils/locale";
 import { objectId } from "../utils/objectId";
 import { todayInCairo } from "../utils/pricing";
 import { checkGuests } from "../utils/stayRules";
@@ -53,11 +53,16 @@ const findMine = async (req: Request) => {
   return booking;
 };
 
+export const createBookingBody = z.object({
+  apartmentId: objectId,
+  checkIn: day,
+  checkOut: day,
+  ...people,
+});
+
 // Create Booking Controller (holds the dates until the payment time ends)
 export const createBookingController = async (req: Request, res: Response) => {
-  const input = z
-    .object({ apartmentId: objectId, checkIn: day, checkOut: day, ...people })
-    .parse(req.body);
+  const input = createBookingBody.parse(req.body);
   const guest = req.guest!;
   if (!guest.fullName) {
     throw new HttpError(409, "Complete your profile before booking");
@@ -90,11 +95,13 @@ export const createBookingController = async (req: Request, res: Response) => {
   res.status(201).json(await toGuestBooking(req, booking));
 };
 
+export const getMyBookingsQuery = z.object({
+  tab: z.enum(["upcoming", "past", "cancelled"]).default("upcoming"),
+});
+
 // Get My Bookings Controller
 export const getMyBookingsController = async (req: Request, res: Response) => {
-  const { tab } = z
-    .object({ tab: z.enum(["upcoming", "past", "cancelled"]).default("upcoming") })
-    .parse(req.query);
+  const { tab } = getMyBookingsQuery.parse(req.query);
   await expireUnpaid();
   const today = todayInCairo();
   const filters = {
@@ -147,9 +154,7 @@ export const getGuideController = async (req: Request, res: Response) => {
     { $set: { guideOpenedAt: new Date() } },
   );
   const lang = requestLanguage(req);
-  const text =
-    apartment.details.find((item) => item.lang === lang) ??
-    apartment.details[0];
+  const text = pickDetail(apartment.details, lang);
   res.json({
     number: booking.number,
     doorCode: booking.doorCode,
@@ -184,12 +189,14 @@ export const getCancellationController = async (
   res.json(await cancellationTerms(booking));
 };
 
+export const cancelMyBookingBody = z.object({ reason });
+
 // Cancel My Booking Controller
 export const cancelMyBookingController = async (
   req: Request,
   res: Response,
 ) => {
-  const body = z.object({ reason }).parse(req.body ?? {});
+  const body = cancelMyBookingBody.parse(req.body ?? {});
   const booking = await findMine(req);
   checkCanCancel(booking);
   const terms = await cancellationTerms(booking);
@@ -241,12 +248,11 @@ export const requestChangeController = async (req: Request, res: Response) => {
   res.status(201).json(toChangeView(request));
 };
 
+export const updateMyGuestsBody = z.object(people);
+
 // Change My Guests Controller
-export const updateMyGuestsController = async (
-  req: Request,
-  res: Response,
-) => {
-  const input = z.object(people).parse(req.body);
+export const updateMyGuestsController = async (req: Request, res: Response) => {
+  const input = updateMyGuestsBody.parse(req.body);
   const booking = await findMine(req);
   if (
     !["awaiting_payment", "confirmed"].includes(booking.status) ||

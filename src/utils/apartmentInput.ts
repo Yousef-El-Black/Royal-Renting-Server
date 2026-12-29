@@ -2,12 +2,18 @@ import { z } from "zod";
 import { PHOTO_ROOMS } from "../models/apartments.model";
 import { objectId } from "./objectId";
 import { isDay } from "./pricing";
+import { checkLanguages, languageCode } from "./locale";
 
-export const day = z.string().refine(isDay, "Use a date like 2026-12-24");
+export const day = z
+  .string()
+  .refine(isDay, "Use a date like 2026-12-24")
+  .describe("A day in Cairo, such as 2026-12-24");
 const egp = z.number().int().positive().max(10_000_000);
 const text = (max: number) => z.string().trim().max(max);
-export const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use a time like 14:00");
-const lang = z.string().trim().min(2).max(10);
+export const time = z
+  .string()
+  .regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use a time like 14:00")
+  .describe("A time of day in Cairo, such as 14:00");
 
 const seasonalPrices = z
   .array(
@@ -34,7 +40,7 @@ const seasonalPrices = z
   });
 
 const detail = z.object({
-  lang: lang.optional(),
+  lang: languageCode.optional(),
   title: text(150).optional(),
   about: text(5000).optional(),
   address: text(500).min(1).optional(),
@@ -61,13 +67,15 @@ const fields = z.object({
         room: z.enum(PHOTO_ROOMS).default("other"),
         caption: z
           .object({ ar: text(200).default(""), en: text(200).default("") })
+          .catchall(text(200))
+          .superRefine(checkLanguages)
           .default({ ar: "", en: "" }),
       }),
     )
     .max(60),
   amenityIds: z.array(objectId).max(200),
   // One language uses the X-Locale header. A list saves several at once.
-  details: z.union([detail, z.array(detail).min(1).max(10)]),
+  details: z.union([detail, z.array(detail).min(1).max(50)]),
   checkInGuide: z
     .object({
       enabled: z.boolean(),
@@ -101,7 +109,10 @@ export type ApartmentInput = z.infer<typeof updateApartmentBody>;
 
 // "?minPrice=" means the filter is empty, not zero.
 const optional = <T extends z.ZodType>(schema: T) =>
-  z.preprocess((value) => (value === "" ? undefined : value), schema.optional());
+  z.preprocess(
+    (value) => (value === "" ? undefined : value),
+    schema.optional(),
+  );
 const number = z.coerce.number().min(0);
 
 export const searchQuery = z
@@ -142,7 +153,10 @@ export const searchQuery = z
   .refine(
     ({ checkIn, checkOut }) =>
       (!checkIn && !checkOut) || (checkIn && checkOut && checkIn < checkOut),
-    { path: ["checkOut"], message: "Send both dates, check-out after check-in" },
+    {
+      path: ["checkOut"],
+      message: "Send both dates, check-out after check-in",
+    },
   );
 
 export type SearchQuery = z.infer<typeof searchQuery>;

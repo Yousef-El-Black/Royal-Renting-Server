@@ -10,11 +10,15 @@ import NotificationsModel, {
 } from "../models/notifications.model";
 import { sendEmail } from "./email";
 import { formatClock, formatDay, formatMoment } from "./format";
-import { Language } from "./locale";
+import { Language, LocalText, commonLanguage, pickText } from "./locale";
 import { Values, fill, getMessage } from "./messageTemplates";
 
 type Opens = { screen: (typeof OPENS)[number]; id?: string };
-type Recipient = { guestId?: Types.ObjectId | null; name: string; email: string };
+type Recipient = {
+  guestId?: Types.ObjectId | null;
+  name: string;
+  email: string;
+};
 
 const MAX_EMAIL_ATTEMPTS = 5;
 
@@ -52,26 +56,36 @@ const notify = async (
   );
   if (!inApp && !byEmail) return;
   const language: Language = guest?.language ?? "en";
-  const filled = { "Guest name": recipient.name, ...values(language) };
+  // Each of the two is written, dates included, in one language.
+  const write = (first: LocalText, second: LocalText) => {
+    const used = commonLanguage(language, first, second);
+    const filled = { "Guest name": recipient.name, ...values(used) };
+    return [first, second].map((text) => fill(text[used] ?? "", filled));
+  };
+  const [title, body] = message.app
+    ? write(message.app.title, message.app.body)
+    : ["", ""];
+  const [subject, text] = message.email
+    ? write(message.email.subject, message.email.body)
+    : ["", ""];
   await save({
     guestId: guest?._id,
     key,
     eventId,
-    title: message.app ? fill(message.app.title[language], filled) : "",
-    body: message.app ? fill(message.app.body[language], filled) : "",
+    title,
+    body,
     opens,
     inApp,
-    email:
-      byEmail && message.email
-        ? {
-            to,
-            subject: fill(message.email.subject[language], filled),
-            body: fill(message.email.body[language], filled),
-            status: "waiting",
-            attempts: 0,
-            nextAt: new Date(),
-          }
-        : { status: "none", attempts: 0 },
+    email: byEmail
+      ? {
+          to,
+          subject,
+          body: text,
+          status: "waiting",
+          attempts: 0,
+          nextAt: new Date(),
+        }
+      : { status: "none", attempts: 0 },
   } as Partial<Notification>);
 };
 
@@ -94,7 +108,7 @@ const stayValues =
   (booking: Booking, extra?: (language: Language) => Values) =>
   (language: Language): Values => ({
     "Booking no.": booking.number,
-    Apartment: booking.apartmentTitle?.[language] ?? "",
+    Apartment: pickText(booking.apartmentTitle, language),
     "Check-in date": formatDay(booking.checkIn, language),
     "Check-in time": formatClock(booking.checkInTime, language),
     "Check-out date": formatDay(booking.checkOut, language),
@@ -143,7 +157,7 @@ export const notifyRental = (
       recipientOf(booking),
       (language) => ({
         "Booking no.": booking.number,
-        Car: booking.carName?.[language] ?? "",
+        Car: pickText(booking.carName, language),
         "Pick-up time": formatMoment(booking.pickUpAt, language),
         "Drop-off time": formatMoment(booking.dropOffAt, language),
         ...values?.(language),
@@ -203,6 +217,6 @@ export const checkOpens = async ({ screen, id }: Opens) =>
   screen !== "apartment" ||
   Boolean(
     id &&
-      Types.ObjectId.isValid(id) &&
-      (await ApartmentsModel.exists({ _id: id })),
+    Types.ObjectId.isValid(id) &&
+    (await ApartmentsModel.exists({ _id: id })),
   );

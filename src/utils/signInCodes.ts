@@ -15,7 +15,9 @@ const isDuplicateKey = (err: unknown) =>
 
 export const issueCode = async (key: string, digits: number) => {
   const now = new Date();
-  const code = randomInt(10 ** digits).toString().padStart(digits, "0");
+  const code = randomInt(10 ** digits)
+    .toString()
+    .padStart(digits, "0");
 
   await SignInCodesModel.updateOne(
     { key, windowStartedAt: { $lte: new Date(now.getTime() - DAY_MS) } },

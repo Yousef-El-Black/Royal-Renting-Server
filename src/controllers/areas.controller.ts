@@ -3,21 +3,21 @@ import { z } from "zod";
 import ApartmentsModel from "../models/apartments.model";
 import AreasModel from "../models/areas.model";
 import { HttpError } from "../utils/httpError";
-import { requestLanguage } from "../utils/locale";
+import { localText, pickText, requestLanguage } from "../utils/locale";
 import { objectId } from "../utils/objectId";
 
-const text = z.string().trim().min(1).max(100);
-const body = z.object({
-  name: z.object({ ar: text, en: text }),
-  city: z.object({ ar: text, en: text }),
+export const areaBody = z.object({
+  name: localText(100, 1),
+  city: localText(100, 1),
   visible: z.boolean().optional(),
   sortOrder: z.number().int().min(0).optional(),
 });
 
 const countByArea = async (filter: object) => {
-  const counts = await ApartmentsModel.aggregate<{ _id: unknown; count: number }>(
-    [{ $match: filter }, { $group: { _id: "$areaId", count: { $sum: 1 } } }],
-  );
+  const counts = await ApartmentsModel.aggregate<{
+    _id: unknown;
+    count: number;
+  }>([{ $match: filter }, { $group: { _id: "$areaId", count: { $sum: 1 } } }]);
   return new Map(counts.map(({ _id, count }) => [String(_id), count]));
 };
 
@@ -37,8 +37,8 @@ export const getAreasController = async (req: Request, res: Response) => {
   res.json(
     areas.map((area) => ({
       _id: area._id,
-      name: area.name?.[lang],
-      city: area.city?.[lang],
+      name: pickText(area.name, lang),
+      city: pickText(area.city, lang),
       apartmentCount: counts.get(area.id) ?? 0,
     })),
   );
@@ -60,7 +60,7 @@ export const manageAreasController = async (_req: Request, res: Response) => {
 
 // Create Area Controller
 export const createAreaController = async (req: Request, res: Response) => {
-  const input = body.parse(req.body);
+  const input = areaBody.parse(req.body);
   const sortOrder = await AreasModel.countDocuments();
   res.status(201).json(await AreasModel.create({ sortOrder, ...input }));
 };
@@ -69,7 +69,7 @@ export const createAreaController = async (req: Request, res: Response) => {
 export const updateAreaController = async (req: Request, res: Response) => {
   const area = await AreasModel.findByIdAndUpdate(
     findId(req),
-    { $set: body.partial().parse(req.body) },
+    { $set: areaBody.partial().parse(req.body) },
     { returnDocument: "after" },
   );
   if (!area) throw new HttpError(404, "Area not found");

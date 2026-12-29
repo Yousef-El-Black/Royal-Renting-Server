@@ -15,13 +15,13 @@ import {
 } from "../utils/staffPasswords";
 import { toStaffResponse } from "./auth.controller";
 
-const inviteBody = z.object({
+export const inviteBody = z.object({
   name: z.string().trim().min(2).max(100),
   email: z.string().trim().toLowerCase().pipe(z.email()),
   role: z.string(),
 });
 
-const updateBody = z
+export const updateStaffBody = z
   .object({
     name: z.string().trim().min(2).max(100),
     role: z.string(),
@@ -72,7 +72,7 @@ export const getRolesController = async (_req: Request, res: Response) => {
   ]);
 };
 
-const roleBody = z.object({
+export const roleBody = z.object({
   name: z.string().trim().min(2).max(50),
   permissions: z
     .array(z.enum(PERMISSIONS))
@@ -122,7 +122,9 @@ export const deleteRoleController = async (req: Request, res: Response) => {
   const role = await findAddedRole(req);
   const members = await StaffModel.countDocuments({ role: role.id });
   if (members) {
-    throw new HttpError(409, "Give its members another role first", { members });
+    throw new HttpError(409, "Give its members another role first", {
+      members,
+    });
   }
   await role.deleteOne();
   res.json({ message: "Role deleted" });
@@ -154,7 +156,7 @@ export const resendInviteController = async (req: Request, res: Response) => {
 
 // Update Member Controller
 export const updateStaffController = async (req: Request, res: Response) => {
-  const body = updateBody.parse(req.body);
+  const body = updateStaffBody.parse(req.body);
   if (body.role !== undefined) await checkRole(body.role);
   const staff = await findStaff(req.params.id);
   // Keeps at least one admin: nobody can remove their own access by mistake.

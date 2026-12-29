@@ -31,7 +31,10 @@ const findVisibleCar = (req: Request) => findCar(req, { visible: true });
 
 const checkCar = async (car: Car) => {
   if (!car.priceWithDriver && !car.priceSelfDrive) {
-    throw new HttpError(400, "Set a price with a driver, for self-drive, or both");
+    throw new HttpError(
+      400,
+      "Set a price with a driver, for self-drive, or both",
+    );
   }
   if (!(await CarTypesModel.exists({ _id: car.typeId }))) {
     throw new HttpError(400, "This car type doesn't exist");
@@ -43,17 +46,17 @@ const checkCar = async (car: Car) => {
   }
 };
 
+export const getCarsQuery = z.object({
+  typeId: objectId.optional(),
+  service: z.enum(CAR_SERVICES).optional(),
+  // Send both to get only the cars that are free.
+  pickUp: localTime.optional(),
+  dropOff: localTime.optional(),
+});
+
 // Get Cars Controller (for guests)
 export const getCarsController = async (req: Request, res: Response) => {
-  const { typeId, service, pickUp, dropOff } = z
-    .object({
-      typeId: objectId.optional(),
-      service: z.enum(CAR_SERVICES).optional(),
-      // Send both to get only the cars that are free.
-      pickUp: localTime.optional(),
-      dropOff: localTime.optional(),
-    })
-    .parse(req.query);
+  const { typeId, service, pickUp, dropOff } = getCarsQuery.parse(req.query);
   if (!pickUp !== !dropOff || (pickUp && dropOff && dropOff.at <= pickUp.at)) {
     throw new HttpError(400, "Send both times, drop-off after pick-up");
   }
@@ -85,17 +88,17 @@ export const getCarAvailabilityController = async (
   res.json({ busy: await busyPeriods(car._id) });
 };
 
+export const quoteCarQuery = z.object({
+  service: z.enum(CAR_SERVICES),
+  pickUp: localTime,
+  dropOff: localTime,
+  // True when the car is delivered to or left at the airport.
+  airport: z.enum(["true", "false"]).default("false"),
+});
+
 // Price a Rental Controller
 export const quoteCarController = async (req: Request, res: Response) => {
-  const { airport, ...rental } = z
-    .object({
-      service: z.enum(CAR_SERVICES),
-      pickUp: localTime,
-      dropOff: localTime,
-      // True when the car is delivered to or left at the airport.
-      airport: z.enum(["true", "false"]).default("false"),
-    })
-    .parse(req.query);
+  const { airport, ...rental } = quoteCarQuery.parse(req.query);
   const car = await findVisibleCar(req);
   const price = priceRental(car, await getRules(), {
     ...rental,
@@ -167,16 +170,16 @@ export const getCarBlocksController = async (req: Request, res: Response) => {
   );
 };
 
+export const createCarBlockBody = z.object({
+  from: day,
+  to: day,
+  reason: z.enum(CAR_BLOCK_REASONS),
+  note: z.string().trim().max(500).default(""),
+});
+
 // Block Dates Controller
 export const createCarBlockController = async (req: Request, res: Response) => {
-  const input = z
-    .object({
-      from: day,
-      to: day,
-      reason: z.enum(CAR_BLOCK_REASONS),
-      note: z.string().trim().max(500).default(""),
-    })
-    .parse(req.body);
+  const input = createCarBlockBody.parse(req.body);
   const count = countNights(input.from, input.to);
   if (count < 1 || count > 400) {
     throw new HttpError(400, "Choose a period of 1 to 400 days");

@@ -12,7 +12,8 @@ const GuestsSchema = new Schema(
     fullName: { type: String, trim: true, default: "" },
     phone: { type: String, trim: true, default: "" },
     nationality: { type: String, trim: true, default: "" },
-    language: { type: String, enum: ["ar", "en"], default: "en" },
+    // A two-letter code, such as "ar".
+    language: { type: String, default: "en" },
     offersOptIn: { type: Boolean, default: false },
     // The switches in the app's notification settings.
     notifications: {

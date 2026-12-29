@@ -6,7 +6,7 @@ import StaffModel, { Staff } from "../models/staff.model";
 import { hashToken } from "../utils/crypto";
 import { sendPasswordReset, sendSignInCode } from "../utils/email";
 import { HttpError } from "../utils/httpError";
-import { requestLanguage } from "../utils/locale";
+import { Language, requestLanguage } from "../utils/locale";
 import { findRole } from "../utils/roles";
 import {
   LONG_SESSION_SECONDS,
@@ -25,7 +25,10 @@ import {
   releaseCode,
   verifyCode,
 } from "../utils/signInCodes";
-import { RESET_TTL_SECONDS, createPasswordToken } from "../utils/staffPasswords";
+import {
+  RESET_TTL_SECONDS,
+  createPasswordToken,
+} from "../utils/staffPasswords";
 
 const GUEST_CODE_DIGITS = 4;
 const STAFF_CODE_DIGITS = 6;
@@ -38,7 +41,7 @@ const newPassword = z
   .string()
   .min(10, "Use at least 10 characters")
   .refine((value) => Buffer.byteLength(value) <= 72, "Password is too long");
-const refreshBody = z.object({ refreshToken: z.string().min(1) });
+export const refreshBody = z.object({ refreshToken: z.string().min(1) });
 
 export const toGuestResponse = (guest: Guest) => ({
   id: guest.id,
@@ -75,7 +78,7 @@ const sendCode = async (
   key: string,
   to: string,
   digits: number,
-  language: "ar" | "en",
+  language: Language,
 ) => {
   const newCode = await issueCode(key, digits);
   try {
@@ -91,12 +94,14 @@ const sendCode = async (
   };
 };
 
+export const requestGuestCodeBody = z.object({ email });
+
 // Guest: Send Code to Email Controller
 export const requestGuestCodeController = async (
   req: Request,
   res: Response,
 ) => {
-  const body = z.object({ email }).parse(req.body);
+  const body = requestGuestCodeBody.parse(req.body);
   res.json(
     await sendCode(
       `guest:${body.email}`,
@@ -107,14 +112,17 @@ export const requestGuestCodeController = async (
   );
 };
 
+export const verifyGuestCodeBody = z.object({
+  email,
+  code: code(GUEST_CODE_DIGITS),
+});
+
 // Guest: Verify Code Controller (creates the account on the first sign-in)
 export const verifyGuestCodeController = async (
   req: Request,
   res: Response,
 ) => {
-  const body = z
-    .object({ email, code: code(GUEST_CODE_DIGITS) })
-    .parse(req.body);
+  const body = verifyGuestCodeBody.parse(req.body);
   await verifyCode(`guest:${body.email}`, body.code);
   const guest = await GuestsModel.findOneAndUpdate(
     { email: body.email },
@@ -134,15 +142,15 @@ export const verifyGuestCodeController = async (
 // Compared against when the email is unknown, so both cases take the same time.
 const unusedHash = bcrypt.hash("no account uses this password", 12);
 
+export const staffLoginBody = z.object({
+  email,
+  password: z.string().min(1),
+  remember: z.boolean().default(false),
+});
+
 // Staff: Password Controller (first step, then a code is emailed)
 export const staffLoginController = async (req: Request, res: Response) => {
-  const body = z
-    .object({
-      email,
-      password: z.string().min(1),
-      remember: z.boolean().default(false),
-    })
-    .parse(req.body);
+  const body = staffLoginBody.parse(req.body);
   const staff = await StaffModel.findOne({ email: body.email }).select(
     "+passwordHash",
   );
@@ -162,14 +170,17 @@ export const staffLoginController = async (req: Request, res: Response) => {
   res.json({ ...sent, challengeToken: signChallenge(staff.id, body.remember) });
 };
 
+export const verifyStaffCodeBody = z.object({
+  challengeToken: z.string().min(1),
+  code: code(STAFF_CODE_DIGITS),
+});
+
 // Staff: Verify Code Controller (second step)
 export const verifyStaffCodeController = async (
   req: Request,
   res: Response,
 ) => {
-  const body = z
-    .object({ challengeToken: z.string().min(1), code: code(STAFF_CODE_DIGITS) })
-    .parse(req.body);
+  const body = verifyStaffCodeBody.parse(req.body);
   const challenge = readToken(body.challengeToken, "staff-challenge");
   await verifyCode(`staff:${challenge.sub}`, body.code);
   const staff = await StaffModel.findOneAndUpdate(
@@ -186,9 +197,11 @@ export const verifyStaffCodeController = async (
   res.json({ ...tokens, staff: await toStaffResponse(staff) });
 };
 
+export const forgotPasswordBody = z.object({ email });
+
 // Staff: Forgot Password Controller
 export const forgotPasswordController = async (req: Request, res: Response) => {
-  const body = z.object({ email }).parse(req.body);
+  const body = forgotPasswordBody.parse(req.body);
   // Answer first and the same way every time, so nobody can test which emails exist.
   res.json({
     message: "If this email belongs to a member, a reset link was sent",
@@ -206,11 +219,14 @@ export const forgotPasswordController = async (req: Request, res: Response) => {
   }
 };
 
+export const setPasswordBody = z.object({
+  token: z.string().min(1),
+  password: newPassword,
+});
+
 // Staff: Set Password Controller (accepts an invitation or resets a password)
 export const setPasswordController = async (req: Request, res: Response) => {
-  const body = z
-    .object({ token: z.string().min(1), password: newPassword })
-    .parse(req.body);
+  const body = setPasswordBody.parse(req.body);
   const staff = await StaffModel.findOneAndUpdate(
     {
       passwordTokenHash: hashToken(body.token),

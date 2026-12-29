@@ -8,17 +8,13 @@ import ChangeRequestsModel, {
 } from "../models/changeRequests.model";
 import { nextNumber } from "../models/counters.model";
 import { HttpError } from "./httpError";
-import {
-  finishKeeping,
-  keepNights,
-  releaseNights,
-  takeNights,
-} from "./nights";
+import { finishKeeping, keepNights, releaseNights, takeNights } from "./nights";
 import { formatMoment, formatMoney } from "./format";
 import { notifyStay } from "./notifications";
 import { Payment, newPayment, newRefund } from "./payments";
 import { cairoTime, priceStay } from "./pricing";
 import { checkStay } from "./stayRules";
+import { pickDetail } from "./locale";
 
 type Guest = {
   source: "app" | "staff";
@@ -77,10 +73,7 @@ export const createBooking = async (
   );
   const { nights, total } = priceStay(apartment, stay.checkIn, stay.checkOut);
   const title = (lang: string) =>
-    (
-      apartment.details.find((item) => item.lang === lang) ??
-      apartment.details[0]
-    )?.title ?? "";
+    pickDetail(apartment.details, lang)?.title ?? "";
   const holdExpiresAt = holdUntil(rules);
   const _id = new Types.ObjectId();
 
@@ -97,7 +90,11 @@ export const createBooking = async (
       ...guest,
       ...stay,
       apartmentId: apartment._id,
-      apartmentTitle: { ar: title("ar"), en: title("en") },
+      apartmentTitle: Object.fromEntries(
+        ["ar", "en", ...apartment.details.map(({ lang }) => lang)].map(
+          (lang) => [lang, title(lang)],
+        ),
+      ),
       checkInTime: apartment.checkInGuide?.checkInTime ?? rules.checkInTime,
       checkOutTime: apartment.checkInGuide?.checkOutTime ?? rules.checkOutTime,
       nights,
@@ -216,7 +213,11 @@ export const closeDateChanges = async (booking: Booking) => {
 
 export const cancelBooking = async (
   booking: Booking,
-  { reason, fee, staffName }: { reason?: string; fee: number; staffName?: string },
+  {
+    reason,
+    fee,
+    staffName,
+  }: { reason?: string; fee: number; staffName?: string },
 ) => {
   const refund = booking.amountPaid - fee;
   const refunds = refund > 0 ? [await newRefund(refund)] : [];
@@ -278,7 +279,9 @@ export const planChange = async (
   if (!apartment) throw new HttpError(404, "Apartment not found");
   const now = new Date();
   const checkIn =
-    input.type === "extend" ? booking.checkIn : (input.checkIn ?? booking.checkIn);
+    input.type === "extend"
+      ? booking.checkIn
+      : (input.checkIn ?? booking.checkIn);
   const { checkOut } = input;
 
   if (now >= departureTime(booking)) {
@@ -294,7 +297,9 @@ export const planChange = async (
     const deadline =
       input.type === "extend"
         ? cairoTime(booking.checkOut, rules.extendUntilTime)
-        : new Date(arrivalTime(booking).getTime() - rules.changeHours * HOUR_MS);
+        : new Date(
+            arrivalTime(booking).getTime() - rules.changeHours * HOUR_MS,
+          );
     if (now > deadline) {
       throw new HttpError(409, "It's too late to make this change", {
         deadline,
@@ -308,13 +313,21 @@ export const planChange = async (
     { byStaff, started: checkIn === booking.checkIn },
   );
   const booked = new Map(booking.nights.map((n) => [n.date, n.price]));
-  const nights = priceStay(apartment, checkIn, checkOut).nights.map((night) => ({
-    ...night,
-    price: booked.get(night.date) ?? night.price,
-  }));
+  const nights = priceStay(apartment, checkIn, checkOut).nights.map(
+    (night) => ({
+      ...night,
+      price: booked.get(night.date) ?? night.price,
+    }),
+  );
   const total =
     nights.reduce((sum, { price }) => sum + price, 0) + booking.serviceFee;
-  return { checkIn, checkOut, nights, total, difference: total - booking.total };
+  return {
+    checkIn,
+    checkOut,
+    nights,
+    total,
+    difference: total - booking.total,
+  };
 };
 
 const extraNights = (booking: Booking, request: ChangeRequest) => {
@@ -340,7 +353,11 @@ export const openChange = async (
     });
     await BookingsModel.updateOne(
       { _id: booking._id },
-      { $push: { activity: { type: `${fields.type}_requested`, at: new Date() } } },
+      {
+        $push: {
+          activity: { type: `${fields.type}_requested`, at: new Date() },
+        },
+      },
     );
     return request;
   } catch (err) {
@@ -396,7 +413,11 @@ export const applyChange = async (
       $push: {
         appliedChangeIds: request._id,
         payments: { $each: payments },
-        activity: { type: `${request.type}_applied`, at: new Date(), staffName },
+        activity: {
+          type: `${request.type}_applied`,
+          at: new Date(),
+          staffName,
+        },
         refunds: { $each: refunds },
       },
     },

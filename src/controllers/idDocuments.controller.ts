@@ -31,9 +31,11 @@ export const getMyIdController = async (req: Request, res: Response) => {
   );
 };
 
+export const uploadMyIdBody = z.object({ type: z.enum(ID_TYPES) });
+
 // Upload My ID Controller
 export const uploadMyIdController = async (req: Request, res: Response) => {
-  const { type } = z.object({ type: z.enum(ID_TYPES) }).parse(req.body ?? {});
+  const { type } = uploadMyIdBody.parse(req.body ?? {});
   const files = (req.files ?? {}) as Record<string, Express.Multer.File[]>;
   const [front] = files.front ?? [];
   const [back] = files.back ?? [];
@@ -108,14 +110,14 @@ const toStaffDocument = async (document: IdDocument) => {
   };
 };
 
+export const getIdDocumentsQuery = z.object({
+  tab: z.enum(["pending", "accepted", "declined"]).default("pending"),
+  page: z.coerce.number().int().min(1).default(1),
+});
+
 // Get ID Documents Controller
 export const getIdDocumentsController = async (req: Request, res: Response) => {
-  const { tab, page } = z
-    .object({
-      tab: z.enum(["pending", "accepted", "declined"]).default("pending"),
-      page: z.coerce.number().int().min(1).default(1),
-    })
-    .parse(req.query);
+  const { tab, page } = getIdDocumentsQuery.parse(req.query);
   const [pending, total, documents] = await Promise.all([
     IdDocumentsModel.countDocuments({ status: "pending" }),
     IdDocumentsModel.countDocuments({ status: tab }),
@@ -134,11 +136,14 @@ export const getIdDocumentsController = async (req: Request, res: Response) => {
   });
 };
 
+export const getIdPhotoParams = z.object({
+  id: objectId,
+  side: z.enum(["front", "back"]),
+});
+
 // Get ID Photo Controller
 export const getIdPhotoController = async (req: Request, res: Response) => {
-  const { id, side } = z
-    .object({ id: objectId, side: z.enum(["front", "back"]) })
-    .parse(req.params);
+  const { id, side } = getIdPhotoParams.parse(req.params);
   const document = await IdDocumentsModel.findById(id).select(`+${side}`);
   const photo = document?.[side];
   if (!document || !photo) throw new HttpError(404, "Photo not found");
@@ -147,12 +152,12 @@ export const getIdPhotoController = async (req: Request, res: Response) => {
     .send(decrypt(photo, String(document.guestId)));
 };
 
+export const decideBody = z.object({ uploadedAt: z.iso.datetime() });
+
 const decide = async (req: Request, change: Record<string, unknown>) => {
   const id = objectId.safeParse(req.params.id);
   // The upload time makes sure that staff decide on the photos they saw.
-  const { uploadedAt } = z
-    .object({ uploadedAt: z.iso.datetime() })
-    .parse(req.body);
+  const { uploadedAt } = decideBody.parse(req.body);
   const document = id.success
     ? await IdDocumentsModel.findOneAndUpdate(
         { _id: id.data, status: "pending", uploadedAt: new Date(uploadedAt) },
@@ -186,10 +191,12 @@ export const acceptIdController = async (req: Request, res: Response) => {
   res.json(await decide(req, { status: "accepted" }));
 };
 
+export const declineIdBody = z.object({
+  reason: z.string().trim().min(1, "Tell the guest why").max(500),
+});
+
 // Reject ID Controller (the guest is asked to upload it again)
 export const declineIdController = async (req: Request, res: Response) => {
-  const { reason } = z
-    .object({ reason: z.string().trim().min(1, "Tell the guest why").max(500) })
-    .parse(req.body);
+  const { reason } = declineIdBody.parse(req.body);
   res.json(await decide(req, { status: "declined", declineReason: reason }));
 };

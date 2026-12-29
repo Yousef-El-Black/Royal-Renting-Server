@@ -8,7 +8,7 @@ import { toStaffDrivers } from "../utils/carViews";
 import { HttpError } from "../utils/httpError";
 import { objectId } from "../utils/objectId";
 
-const body = z.object({
+export const driverBody = z.object({
   name: z.string().trim().min(2).max(100),
   phone: z
     .string()
@@ -33,14 +33,14 @@ export const getDriversController = async (_req: Request, res: Response) => {
 
 // Create Driver Controller
 export const createDriverController = async (req: Request, res: Response) => {
-  const driver = await DriversModel.create(body.parse(req.body));
+  const driver = await DriversModel.create(driverBody.parse(req.body));
   res.status(201).json((await toStaffDrivers([driver]))[0]);
 };
 
 // Update Driver Controller
 export const updateDriverController = async (req: Request, res: Response) => {
   const driver = await findDriver(req);
-  driver.set(body.partial().parse(req.body));
+  driver.set(driverBody.partial().parse(req.body));
   await driver.save();
   res.json((await toStaffDrivers([driver]))[0]);
 };
@@ -50,7 +50,10 @@ export const deleteDriverController = async (req: Request, res: Response) => {
   const driver = await findDriver(req);
   if (await CarBookingsModel.exists({ driverId: driver._id })) {
     // Their name belongs to the history of these trips.
-    throw new HttpError(409, "This driver has trips. Make them inactive instead");
+    throw new HttpError(
+      409,
+      "This driver has trips. Make them inactive instead",
+    );
   }
   await driver.deleteOne();
   await SchedulesModel.deleteOne({ _id: driver._id });

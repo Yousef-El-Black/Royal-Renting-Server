@@ -2,7 +2,7 @@ import ApartmentsModel from "../models/apartments.model";
 import AreasModel from "../models/areas.model";
 import BlocksModel from "../models/blocks.model";
 import BookingsModel from "../models/bookings.model";
-import { Language } from "./locale";
+import { Language, pickDetail, pickText } from "./locale";
 import { Period } from "./periods";
 import { listDays } from "./pricing";
 
@@ -42,15 +42,11 @@ export const occupancy = async ({ from, to }: Period, language: Language) => {
     const available = days.length - closed;
     return {
       _id: apartment._id,
-      title:
-        (
-          apartment.details.find(({ lang }) => lang === language) ??
-          apartment.details[0]
-        )?.title ?? "",
-      area:
-        areas.find(({ _id }) => _id.equals(apartment.areaId))?.name?.[
-          language
-        ] ?? "",
+      title: pickDetail(apartment.details, language)?.title ?? "",
+      area: pickText(
+        areas.find(({ _id }) => _id.equals(apartment.areaId))?.name,
+        language,
+      ),
       booked,
       available,
       occupancy: percent(booked, available),

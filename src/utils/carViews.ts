@@ -6,7 +6,7 @@ import CarsModel, { Car } from "../models/cars.model";
 import CarTypesModel from "../models/carTypes.model";
 import DriversModel, { Driver } from "../models/drivers.model";
 import { imageUrl } from "./images";
-import { requestLanguage } from "./locale";
+import { pickText, requestLanguage } from "./locale";
 import { toRefundView } from "./payments";
 import { addDays, cairoTime, todayInCairo } from "./pricing";
 
@@ -27,12 +27,12 @@ export const toGuestCars = async (req: Request, cars: Car[]) => {
   );
   return cars.map((car) => ({
     _id: car._id,
-    name: car.name?.[lang],
-    description: car.description?.[lang],
-    color: car.color?.[lang],
+    name: pickText(car.name, lang),
+    description: pickText(car.description, lang),
+    color: pickText(car.color, lang),
     type: {
       _id: car.typeId,
-      name: types.get(String(car.typeId))?.name?.[lang] ?? "",
+      name: pickText(types.get(String(car.typeId))?.name, lang),
     },
     modelYear: car.modelYear,
     seats: car.seats,
@@ -121,15 +121,18 @@ const summary = (req: Request, booking: CarBooking, car?: Car) => {
     status: booking.status,
     car: {
       _id: booking.carId,
-      name: booking.carName?.[lang],
+      name: pickText(booking.carName, lang),
       seats: car?.seats ?? null,
       cover: cover(req, car),
     },
     service: booking.service,
     pickUpAt: booking.pickUpAt,
     dropOffAt: booking.dropOffAt,
-    from: { type: booking.from?.type, text: booking.from?.text?.[lang] },
-    to: { type: booking.to?.type, text: booking.to?.text?.[lang] },
+    from: {
+      type: booking.from?.type,
+      text: pickText(booking.from?.text, lang),
+    },
+    to: { type: booking.to?.type, text: pickText(booking.to?.text, lang) },
     days: booking.days,
     dayPrice: booking.dayPrice,
     airportFee: booking.airportFee,

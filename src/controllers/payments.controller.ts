@@ -7,7 +7,7 @@ import ChangeRequestsModel from "../models/changeRequests.model";
 import { expireUnpaid } from "../utils/bookings";
 import { expireUnpaidCars } from "../utils/carBookings";
 import { HttpError } from "../utils/httpError";
-import { requestLanguage } from "../utils/locale";
+import { pickText, requestLanguage } from "../utils/locale";
 import { objectId } from "../utils/objectId";
 import { between, periodQuery, readPeriod } from "../utils/periods";
 import {
@@ -53,17 +53,15 @@ const toSend = async () => {
   return { amount: found?.amount ?? 0, count: found?.count ?? 0 };
 };
 
+export const getPaymentsQuery = periodQuery.extend({
+  tab: z.enum(["all", "successful", "pending", "refunds"]).default("all"),
+  q: z.string().trim().max(100).optional(),
+  page: z.coerce.number().int().min(1).default(1),
+});
+
 // Get Payments Controller
 export const getPaymentsController = async (req: Request, res: Response) => {
-  const { tab, q, page, ...query } = periodQuery
-    .extend({
-      tab: z
-        .enum(["all", "successful", "pending", "refunds"])
-        .default("all"),
-      q: z.string().trim().max(100).optional(),
-      page: z.coerce.number().int().min(1).default(1),
-    })
-    .parse(req.query);
+  const { tab, q, page, ...query } = getPaymentsQuery.parse(req.query);
   await Promise.all([expireUnpaid(), expireUnpaidCars()]);
   const { current } = readPeriod(query);
   const at = between(current);
@@ -112,10 +110,12 @@ export const getPaymentsController = async (req: Request, res: Response) => {
     total,
     page,
     pages: Math.ceil(total / PAGE_SIZE),
-    transactions: rows.map(({ unitId: _unitId, unit, ...row }: Transaction) => ({
-      ...row,
-      unit: unit?.[language] ?? "",
-    })),
+    transactions: rows.map(
+      ({ unitId: _unitId, unit, ...row }: Transaction) => ({
+        ...row,
+        unit: pickText(unit, language),
+      }),
+    ),
   });
 };
 

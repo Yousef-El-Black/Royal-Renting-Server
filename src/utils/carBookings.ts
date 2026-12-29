@@ -15,6 +15,7 @@ import { notifyRental } from "./notifications";
 import { Payment, newPayment, newRefund } from "./payments";
 import { addDays, cairoDay, todayInCairo } from "./pricing";
 import { release, reserve } from "./schedules";
+import { pickText } from "./locale";
 
 type Service = CarBooking["service"];
 type Times = { pickUp: LocalTime; dropOff: LocalTime };
@@ -53,7 +54,11 @@ const countDays = ({ pickUp, dropOff }: Times) =>
 export const priceRental = (
   car: Car,
   rules: BookingRules,
-  { service, airport, ...times }: Times & { service: Service; airport: boolean },
+  {
+    service,
+    airport,
+    ...times
+  }: Times & { service: Service; airport: boolean },
   { byStaff = false } = {},
 ) => {
   const { pickUp, dropOff } = times;
@@ -110,11 +115,16 @@ const findApartmentBooking = async (
 const apartmentText = async (booking: Booking) => {
   const apartment = await ApartmentsModel.findById(booking.apartmentId);
   const area = await AreasModel.findById(apartment?.areaId);
-  const text = (lang: "ar" | "en") =>
-    [booking.apartmentTitle?.[lang], area?.name?.[lang]]
+  const text = (lang: string) =>
+    [pickText(booking.apartmentTitle, lang), pickText(area?.name, lang)]
       .filter(Boolean)
       .join(" · ");
-  return { ar: text("ar"), en: text("en") };
+  return Object.fromEntries(
+    ["ar", "en", ...Object.keys(booking.apartmentTitle ?? {})].map((lang) => [
+      lang,
+      text(lang),
+    ]),
+  );
 };
 
 export const expireUnpaidCars = () =>
@@ -258,7 +268,8 @@ export const carCancellationTerms = async (booking: CarBooking) => {
     booking.pickUpAt.getTime() - rules.carFreeCancelHours * HOUR_MS,
   );
   const free = new Date() <= freeUntil;
-  const charge = Math.min(booking.days, rules.carLateCancelDays) * booking.dayPrice;
+  const charge =
+    Math.min(booking.days, rules.carLateCancelDays) * booking.dayPrice;
   const fee = free ? 0 : Math.min(charge, booking.amountPaid);
   return {
     free,
@@ -272,7 +283,11 @@ export const carCancellationTerms = async (booking: CarBooking) => {
 
 export const cancelCarBooking = async (
   booking: CarBooking,
-  { reason, fee, staffName }: { reason?: string; fee: number; staffName?: string },
+  {
+    reason,
+    fee,
+    staffName,
+  }: { reason?: string; fee: number; staffName?: string },
 ) => {
   const refund = booking.amountPaid - fee;
   const refunds = refund > 0 ? [await newRefund(refund)] : [];
