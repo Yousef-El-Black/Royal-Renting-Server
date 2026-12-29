@@ -5,6 +5,7 @@ import { getContent } from "./content";
 import { SearchQuery } from "./apartmentInput";
 import { busyApartments } from "./nights";
 import { countNights } from "./pricing";
+import { offeredLanguages } from "./languages";
 
 const escapeRegex = (text: string) =>
   text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -50,12 +51,10 @@ export const buildFilter = async (query: SearchQuery) => {
   if (query.q) {
     const text = { $regex: escapeRegex(query.q), $options: "i" };
     const areas = await AreasModel.find({
-      $or: [
-        { "name.ar": text },
-        { "name.en": text },
-        { "city.ar": text },
-        { "city.en": text },
-      ],
+      $or: ["ar", "en", ...(await offeredLanguages())].flatMap((code) => [
+        { [`name.${code}`]: text },
+        { [`city.${code}`]: text },
+      ]),
     }).distinct("_id");
     filter.$or = [{ "details.title": text }, { areaId: { $in: areas } }];
   }

@@ -5,7 +5,7 @@ import { getRules } from "../models/bookingRules.model";
 import AreasModel from "../models/areas.model";
 import { approximate } from "./apartmentSearch";
 import { imageUrl } from "./images";
-import { requestLanguage } from "./locale";
+import { pickDetail, pickText, requestLanguage } from "./locale";
 
 const photosWithUrls = (req: Request, apartment: Apartment) =>
   apartment.photos.map(({ imageId, room, caption }) => ({
@@ -30,9 +30,7 @@ export const toGuestView = async (req: Request, apartments: Apartment[]) => {
 
   return apartments.map((apartment) => {
     const area = areaById.get(String(apartment.areaId));
-    const text =
-      apartment.details.find((item) => item.lang === lang) ??
-      apartment.details[0];
+    const text = pickDetail(apartment.details, lang);
     const amenityIds = new Set(apartment.amenityIds.map(String));
     return {
       _id: apartment._id,
@@ -48,8 +46,8 @@ export const toGuestView = async (req: Request, apartments: Apartment[]) => {
       location: area
         ? {
             areaId: area._id,
-            name: area.name?.[lang],
-            city: area.city?.[lang],
+            name: pickText(area.name, lang),
+            city: pickText(area.city, lang),
           }
         : null,
       latitude: approximate(apartment.latitude),
@@ -64,13 +62,13 @@ export const toGuestView = async (req: Request, apartments: Apartment[]) => {
       minStay: apartment.minStay,
       photos: photosWithUrls(req, apartment).map((photo) => ({
         ...photo,
-        caption: photo.caption?.[lang] ?? "",
+        caption: pickText(photo.caption, lang),
       })),
       amenities: amenities
         .filter((amenity) => amenityIds.has(amenity.id))
         .map((amenity) => ({
           _id: amenity._id,
-          name: amenity.name?.[lang],
+          name: pickText(amenity.name, lang),
           icon: amenity.icon,
         })),
       rating: {

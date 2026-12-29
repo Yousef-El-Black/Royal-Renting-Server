@@ -10,7 +10,7 @@ import { day } from "../utils/apartmentInput";
 import { expireUnpaid } from "../utils/bookings";
 import { HttpError } from "../utils/httpError";
 import { imageUrl } from "../utils/images";
-import { requestLanguage } from "../utils/locale";
+import { pickDetail, pickText, requestLanguage } from "../utils/locale";
 import { finishKeeping, releaseNights, takeNights } from "../utils/nights";
 import { objectId } from "../utils/objectId";
 import { countNights, listDays } from "../utils/pricing";
@@ -26,9 +26,11 @@ type Entry = {
   bookingId?: unknown;
 };
 
+export const getCalendarQuery = z.object({ from: day, to: day });
+
 // Get Calendar Controller
 export const getCalendarController = async (req: Request, res: Response) => {
-  const { from, to } = z.object({ from: day, to: day }).parse(req.query);
+  const { from, to } = getCalendarQuery.parse(req.query);
   if (countNights(from, to) < 1 || countNights(from, to) > 100) {
     throw new HttpError(400, "Choose a period of 1 to 100 days");
   }
@@ -48,7 +50,7 @@ export const getCalendarController = async (req: Request, res: Response) => {
   const changedBookings = await BookingsModel.find({
     _id: { $in: changes.map((change) => change.bookingId) },
   });
-  const areaNames = new Map(areas.map((a) => [a.id, a.name?.[lang]]));
+  const areaNames = new Map(areas.map((a) => [a.id, pickText(a.name, lang)]));
   const entries = new Map<string, Entry[]>();
   const add = (apartmentId: unknown, entry: Entry) => {
     const key = String(apartmentId);
@@ -99,10 +101,7 @@ export const getCalendarController = async (req: Request, res: Response) => {
     to,
     apartments: apartments.map((apartment) => ({
       _id: apartment._id,
-      title: (
-        apartment.details.find((item) => item.lang === lang) ??
-        apartment.details[0]
-      )?.title,
+      title: pickDetail(apartment.details, lang)?.title,
       areaName: areaNames.get(String(apartment.areaId)) ?? null,
       cover: apartment.photos[0]
         ? imageUrl(req, apartment.photos[0].imageId)
@@ -114,17 +113,17 @@ export const getCalendarController = async (req: Request, res: Response) => {
   });
 };
 
+export const createBlockBody = z.object({
+  apartmentId: objectId,
+  from: day,
+  to: day,
+  reason: z.enum(BLOCK_REASONS),
+  note: z.string().trim().max(500).default(""),
+});
+
 // Block Dates Controller (maintenance, or a booking made on the website)
 export const createBlockController = async (req: Request, res: Response) => {
-  const input = z
-    .object({
-      apartmentId: objectId,
-      from: day,
-      to: day,
-      reason: z.enum(BLOCK_REASONS),
-      note: z.string().trim().max(500).default(""),
-    })
-    .parse(req.body);
+  const input = createBlockBody.parse(req.body);
   const count = countNights(input.from, input.to);
   if (count < 1 || count > 400) {
     throw new HttpError(400, "Choose a period of 1 to 400 days");
@@ -146,7 +145,9 @@ export const createBlockController = async (req: Request, res: Response) => {
 // Remove Block Controller
 export const deleteBlockController = async (req: Request, res: Response) => {
   const id = objectId.safeParse(req.params.id);
-  const block = id.success ? await BlocksModel.findByIdAndDelete(id.data) : null;
+  const block = id.success
+    ? await BlocksModel.findByIdAndDelete(id.data)
+    : null;
   if (!block) throw new HttpError(404, "Blocked period not found");
   await releaseNights(block._id);
   res.json({ message: "The dates are free again" });

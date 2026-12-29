@@ -3,12 +3,11 @@ import { z } from "zod";
 import AmenitiesModel from "../models/amenities.model";
 import ApartmentsModel from "../models/apartments.model";
 import { HttpError } from "../utils/httpError";
-import { requestLanguage } from "../utils/locale";
+import { localText, pickText, requestLanguage } from "../utils/locale";
 import { objectId } from "../utils/objectId";
 
-const text = z.string().trim().min(1).max(100);
-const body = z.object({
-  name: z.object({ ar: text, en: text }),
+export const amenityBody = z.object({
+  name: localText(100, 1),
   icon: z.string().trim().max(100).optional(),
   visible: z.boolean().optional(),
   sortOrder: z.number().int().min(0).optional(),
@@ -30,7 +29,7 @@ export const getAmenitiesController = async (req: Request, res: Response) => {
   res.json(
     amenities.map((amenity) => ({
       _id: amenity._id,
-      name: amenity.name?.[lang],
+      name: pickText(amenity.name, lang),
       icon: amenity.icon,
     })),
   );
@@ -46,7 +45,7 @@ export const manageAmenitiesController = async (
 
 // Create Amenity Controller
 export const createAmenityController = async (req: Request, res: Response) => {
-  const input = body.parse(req.body);
+  const input = amenityBody.parse(req.body);
   const sortOrder = await AmenitiesModel.countDocuments();
   res.status(201).json(await AmenitiesModel.create({ sortOrder, ...input }));
 };
@@ -55,7 +54,7 @@ export const createAmenityController = async (req: Request, res: Response) => {
 export const updateAmenityController = async (req: Request, res: Response) => {
   const amenity = await AmenitiesModel.findByIdAndUpdate(
     findId(req),
-    { $set: body.partial().parse(req.body) },
+    { $set: amenityBody.partial().parse(req.body) },
     { returnDocument: "after" },
   );
   if (!amenity) throw new HttpError(404, "Amenity not found");

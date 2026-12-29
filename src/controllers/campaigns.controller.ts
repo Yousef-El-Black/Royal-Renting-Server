@@ -7,6 +7,7 @@ import { audienceFilter } from "../utils/dueNotifications";
 import { HttpError } from "../utils/httpError";
 import { checkOpens } from "../utils/notifications";
 import { objectId } from "../utils/objectId";
+import { checkLanguages, languageCode } from "../utils/locale";
 
 const PAGE_SIZE = 20;
 const words = (max: number) =>
@@ -15,9 +16,14 @@ const words = (max: number) =>
       ar: z.string().trim().max(max).default(""),
       en: z.string().trim().max(max).default(""),
     })
-    .refine(({ ar, en }) => ar || en, "Write it in at least one language");
+    .catchall(z.string().trim().max(max))
+    .superRefine(checkLanguages)
+    .refine(
+      (value) => Object.values(value).some(Boolean),
+      "Write it in at least one language",
+    );
 
-const body = z
+export const campaignBody = z
   .object({
     title: words(150),
     body: words(500),
@@ -34,27 +40,33 @@ const body = z
   })
   .refine(
     ({ title, body: text }) =>
-      Boolean(title.ar) === Boolean(text.ar) &&
-      Boolean(title.en) === Boolean(text.en),
+      Object.keys({ ...title, ...text }).every(
+        (code) => Boolean(title[code]) === Boolean(text[code]),
+      ),
     { path: ["body"], message: "Each language needs a title and a message" },
   )
-  .refine(({ audience, guestIds }) => audience !== "selected" || guestIds.length, {
-    path: ["guestIds"],
-    message: "Choose at least one guest",
-  });
+  .refine(
+    ({ audience, guestIds }) => audience !== "selected" || guestIds.length,
+    {
+      path: ["guestIds"],
+      message: "Choose at least one guest",
+    },
+  );
+
+export const countAudienceQuery = z.object({
+  audience: z.enum(["offers", "upcoming"]),
+  // The languages it's written in, such as "ar,fr". "both" is ar and en.
+  language: z
+    .string()
+    .default("both")
+    .transform((value) => (value === "both" ? "ar,en" : value).split(","))
+    .pipe(z.array(languageCode).min(1)),
+});
 
 // Count Audience Controller (the number of guests a message would reach)
 export const countAudienceController = async (req: Request, res: Response) => {
-  const { audience, language } = z
-    .object({
-      audience: z.enum(["offers", "upcoming"]),
-      language: z.enum(["ar", "en", "both"]).default("both"),
-    })
-    .parse(req.query);
-  const title = {
-    ar: language === "en" ? "" : "x",
-    en: language === "ar" ? "" : "x",
-  };
+  const { audience, language } = countAudienceQuery.parse(req.query);
+  const title = Object.fromEntries(language.map((code) => [code, "x"]));
   const filter = await audienceFilter({
     audience,
     title,
@@ -65,7 +77,7 @@ export const countAudienceController = async (req: Request, res: Response) => {
 
 // Schedule Campaign Controller
 export const createCampaignController = async (req: Request, res: Response) => {
-  const input = body.parse(req.body);
+  const input = campaignBody.parse(req.body);
   if (input.sendAt && input.sendAt.getTime() < Date.now() - 60_000) {
     throw new HttpError(400, "Choose a time in the future");
   }
@@ -81,11 +93,13 @@ export const createCampaignController = async (req: Request, res: Response) => {
   res.status(201).json(campaign);
 };
 
+export const getCampaignsQuery = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+});
+
 // Get Campaigns Controller (history, and what is still scheduled)
 export const getCampaignsController = async (req: Request, res: Response) => {
-  const { page } = z
-    .object({ page: z.coerce.number().int().min(1).default(1) })
-    .parse(req.query);
+  const { page } = getCampaignsQuery.parse(req.query);
   const [total, campaigns] = await Promise.all([
     CampaignsModel.countDocuments(),
     CampaignsModel.find()

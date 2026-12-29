@@ -20,23 +20,21 @@ const PAGE_SIZE = 10;
 const page = z.coerce.number().int().min(1).default(1);
 const reply = z.string().trim().max(1000);
 
+export const createReviewBody = z.object({
+  rating: z.coerce.number().int().min(1).max(5),
+  liked: z
+    .preprocess(
+      (value) =>
+        typeof value === "string" ? value.split(",").filter(Boolean) : value,
+      z.array(z.enum(LIKED)).max(LIKED.length),
+    )
+    .default([]),
+  text: z.string().trim().max(2000).default(""),
+});
+
 // Create Review Controller (JSON, or a form when it has photos)
 export const createReviewController = async (req: Request, res: Response) => {
-  const input = z
-    .object({
-      rating: z.coerce.number().int().min(1).max(5),
-      liked: z
-        .preprocess(
-          (value) =>
-            typeof value === "string"
-              ? value.split(",").filter(Boolean)
-              : value,
-          z.array(z.enum(LIKED)).max(LIKED.length),
-        )
-        .default([]),
-      text: z.string().trim().max(2000).default(""),
-    })
-    .parse(req.body ?? {});
+  const input = createReviewBody.parse(req.body ?? {});
   const guest = req.guest!;
   const id = objectId.safeParse(req.params.id);
   const booking = id.success
@@ -64,8 +62,7 @@ export const createReviewController = async (req: Request, res: Response) => {
       apartmentTitle: booking.apartmentTitle,
       guestId: guest._id,
       guestName: guest.fullName || booking.guestName,
-      status:
-        autoPublishReviews && input.rating >= 4 ? "published" : "pending",
+      status: autoPublishReviews && input.rating >= 4 ? "published" : "pending",
     });
     await updateRating(booking.apartmentId);
     res.status(201).json({
@@ -88,17 +85,17 @@ const SORTS = {
   photos: { _id: -1 },
 } as const;
 
+export const getApartmentReviewsQuery = z.object({
+  sort: z.enum(["newest", "highest", "lowest", "photos"]).default("newest"),
+  page,
+});
+
 // Get Apartment Reviews Controller (for guests)
 export const getApartmentReviewsController = async (
   req: Request,
   res: Response,
 ) => {
-  const query = z
-    .object({
-      sort: z.enum(["newest", "highest", "lowest", "photos"]).default("newest"),
-      page,
-    })
-    .parse(req.query);
+  const query = getApartmentReviewsQuery.parse(req.query);
   const id = objectId.safeParse(req.params.id);
   const apartment = id.success
     ? await ApartmentsModel.exists({ _id: id.data, visible: { $ne: false } })
@@ -126,14 +123,14 @@ export const getApartmentReviewsController = async (
   });
 };
 
+export const manageReviewsQuery = z.object({
+  tab: z.enum(["pending", "published", "hidden"]).default("pending"),
+  page,
+});
+
 // Get Reviews for the Dashboard Controller
 export const manageReviewsController = async (req: Request, res: Response) => {
-  const query = z
-    .object({
-      tab: z.enum(["pending", "published", "hidden"]).default("pending"),
-      page,
-    })
-    .parse(req.query);
+  const query = manageReviewsQuery.parse(req.query);
   const filter = { status: query.tab };
   const [summary, pending, total, reviews, topRated] = await Promise.all([
     summarize({}),
@@ -163,12 +160,13 @@ export const manageReviewsController = async (req: Request, res: Response) => {
   });
 };
 
+export const updateReviewBody = z
+  .object({ status: z.enum(["published", "hidden"]), reply })
+  .partial();
+
 // Update Review Controller (publish, hide or reply)
 export const updateReviewController = async (req: Request, res: Response) => {
-  const input = z
-    .object({ status: z.enum(["published", "hidden"]), reply })
-    .partial()
-    .parse(req.body);
+  const input = updateReviewBody.parse(req.body);
   const id = objectId.safeParse(req.params.id);
   const review = id.success
     ? await ReviewsModel.findByIdAndUpdate(

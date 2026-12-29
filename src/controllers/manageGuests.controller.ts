@@ -45,15 +45,15 @@ const account = (req: Request, guest: Guest) => ({
   createdAt: guest.createdAt,
 });
 
+export const getGuestsQuery = z.object({
+  tab: z.enum(["all", "new", "returning", "blocked"]).default("all"),
+  q: z.string().trim().max(100).optional(),
+  page: z.coerce.number().int().min(1).default(1),
+});
+
 // Get Guests Controller
 export const getGuestsController = async (req: Request, res: Response) => {
-  const { tab, q, page } = z
-    .object({
-      tab: z.enum(["all", "new", "returning", "blocked"]).default("all"),
-      q: z.string().trim().max(100).optional(),
-      page: z.coerce.number().int().min(1).default(1),
-    })
-    .parse(req.query);
+  const { tab, q, page } = getGuestsQuery.parse(req.query);
   const month = cairoTime(`${todayInCairo().slice(0, 7)}-01`, "00:00");
   const totals = await guestTotals();
   const booked = totals.filter(({ bookings }) => bookings >= 1);
@@ -71,16 +71,18 @@ export const getGuestsController = async (req: Request, res: Response) => {
       $or: [{ fullName: search }, { email: search }, { phone: search }],
     }),
   };
-  const [guests, total, accounts, newAccounts, idsToReview] = await Promise.all([
-    GuestsModel.find(filter)
-      .sort({ lastSeenAt: -1, _id: -1 })
-      .skip((page - 1) * PAGE_SIZE)
-      .limit(PAGE_SIZE),
-    GuestsModel.countDocuments(filter),
-    GuestsModel.countDocuments(),
-    GuestsModel.countDocuments(tabs.new),
-    IdDocumentsModel.countDocuments({ status: "pending" }),
-  ]);
+  const [guests, total, accounts, newAccounts, idsToReview] = await Promise.all(
+    [
+      GuestsModel.find(filter)
+        .sort({ lastSeenAt: -1, _id: -1 })
+        .skip((page - 1) * PAGE_SIZE)
+        .limit(PAGE_SIZE),
+      GuestsModel.countDocuments(filter),
+      GuestsModel.countDocuments(),
+      GuestsModel.countDocuments(tabs.new),
+      IdDocumentsModel.countDocuments({ status: "pending" }),
+    ],
+  );
   const documents = await IdDocumentsModel.find({
     guestId: { $in: guests.map(({ _id }) => _id) },
   });
@@ -131,7 +133,9 @@ const toProfile = async (req: Request, guest: Guest) => {
       apartmentBookings: confirmed.length,
       nights,
       averageStay: confirmed.length ? oneDecimal(nights / confirmed.length) : 0,
-      averageRating: reviews.length ? oneDecimal(points / reviews.length) : null,
+      averageRating: reviews.length
+        ? oneDecimal(points / reviews.length)
+        : null,
       reviews: reviews.length,
     },
     bookings: await toBookingList(req, stays, true),
@@ -150,15 +154,16 @@ export const getGuestController = async (req: Request, res: Response) => {
   res.json(await toProfile(req, await findGuest(req)));
 };
 
+export const updateGuestBody = profileBody
+  .pick({ fullName: true, phone: true, nationality: true })
+  .extend({
+    notes: z.string().trim().max(2000).optional(),
+    status: z.enum(["active", "blocked"]).optional(),
+  });
+
 // Update Guest Controller (details, notes, or blocking the account)
 export const updateGuestController = async (req: Request, res: Response) => {
-  const input = profileBody
-    .pick({ fullName: true, phone: true, nationality: true })
-    .extend({
-      notes: z.string().trim().max(2000).optional(),
-      status: z.enum(["active", "blocked"]).optional(),
-    })
-    .parse(req.body);
+  const input = updateGuestBody.parse(req.body);
   const guest = await findGuest(req);
   guest.set(input);
   await guest.save();
@@ -166,11 +171,11 @@ export const updateGuestController = async (req: Request, res: Response) => {
   res.json(await toProfile(req, guest));
 };
 
+export const deleteGuestBody = z.object({ confirmName: z.string().trim() });
+
 // Delete Guest Controller
 export const deleteGuestController = async (req: Request, res: Response) => {
-  const { confirmName } = z
-    .object({ confirmName: z.string().trim() })
-    .parse(req.body ?? {});
+  const { confirmName } = deleteGuestBody.parse(req.body ?? {});
   const guest = await findGuest(req);
   // An account without a name is confirmed with its email.
   if (confirmName !== (guest.fullName || guest.email)) {

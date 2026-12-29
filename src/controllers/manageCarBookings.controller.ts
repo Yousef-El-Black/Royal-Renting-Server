@@ -45,26 +45,26 @@ const checkRefundPermission = (req: Request, booking: CarBooking) => {
   }
 };
 
+export const getCarBookingsQuery = z.object({
+  tab: z
+    .enum([
+      "all",
+      "awaiting_payment",
+      "needs_driver",
+      "confirmed",
+      "in_progress",
+      "completed",
+      "cancel_requested",
+      "cancelled",
+    ])
+    .default("all"),
+  q: text(100).optional(),
+  page: z.coerce.number().int().min(1).default(1),
+});
+
 // Get Car Bookings Controller
 export const getCarBookingsController = async (req: Request, res: Response) => {
-  const { tab, q, page } = z
-    .object({
-      tab: z
-        .enum([
-          "all",
-          "awaiting_payment",
-          "needs_driver",
-          "confirmed",
-          "in_progress",
-          "completed",
-          "cancel_requested",
-          "cancelled",
-        ])
-        .default("all"),
-      q: text(100).optional(),
-      page: z.coerce.number().int().min(1).default(1),
-    })
-    .parse(req.query);
+  const { tab, q, page } = getCarBookingsQuery.parse(req.query);
   await expireUnpaidCars();
   const now = new Date();
   const notEnded = { status: "confirmed" as const, dropOffAt: { $gt: now } };
@@ -135,21 +135,22 @@ export const getCarBookingController = async (req: Request, res: Response) => {
   });
 };
 
+export const createStaffCarBookingBody = z.object({
+  ...rentalFields,
+  guestName: text(100).min(2),
+  guestPhone: text(30).min(5),
+  guestEmail: z.union([z.literal(""), z.email()]).default(""),
+  // Set when the guest has already paid in full.
+  paidWith: paymentMethod.optional(),
+});
+
 // New Car Booking Controller (for bookings by phone or WhatsApp)
 export const createStaffCarBookingController = async (
   req: Request,
   res: Response,
 ) => {
-  const { carId, guestName, guestPhone, guestEmail, paidWith, ...rental } = z
-    .object({
-      ...rentalFields,
-      guestName: text(100).min(2),
-      guestPhone: text(30).min(5),
-      guestEmail: z.union([z.literal(""), z.email()]).default(""),
-      // Set when the guest has already paid in full.
-      paidWith: paymentMethod.optional(),
-    })
-    .parse(req.body);
+  const { carId, guestName, guestPhone, guestEmail, paidWith, ...rental } =
+    createStaffCarBookingBody.parse(req.body);
   const car = await CarsModel.findById(carId);
   if (!car) throw new HttpError(404, "Car not found");
   const staffName = req.staff!.name;
@@ -169,12 +170,14 @@ export const createStaffCarBookingController = async (
   res.status(201).json(await toResponse(req, booking));
 };
 
+export const confirmCarPaymentBody = z.object({ method: paymentMethod });
+
 // Record Payment Controller (cash, transfer or any payment outside Paymob)
 export const confirmCarPaymentController = async (
   req: Request,
   res: Response,
 ) => {
-  const { method } = z.object({ method: paymentMethod }).parse(req.body);
+  const { method } = confirmCarPaymentBody.parse(req.body);
   const booking = await findBooking(req);
   if (booking.status === "confirmed") {
     throw new HttpError(409, "This booking is already paid");
@@ -218,15 +221,15 @@ export const getBookingDriversController = async (
   );
 };
 
+export const assignDriverBody = z.object({
+  driverId: objectId,
+  plate: text(20).min(1).optional(),
+  sendDetailsAutomatically: z.boolean().default(true),
+});
+
 // Assign Driver Controller
 export const assignDriverController = async (req: Request, res: Response) => {
-  const { driverId, ...details } = z
-    .object({
-      driverId: objectId,
-      plate: text(20).min(1).optional(),
-      sendDetailsAutomatically: z.boolean().default(true),
-    })
-    .parse(req.body);
+  const { driverId, ...details } = assignDriverBody.parse(req.body);
   const booking = await findBooking(req);
   const driver = await DriversModel.findById(driverId);
   if (!driver) throw new HttpError(404, "Driver not found");
@@ -261,18 +264,18 @@ export const sendDriverDetailsController = async (
   res.json(await toResponse(req, updated));
 };
 
+export const cancelCarBookingBody = z.object({
+  reason: text(500).optional(),
+  // Leave it out to charge what the cancellation policy says.
+  fee: z.number().int().min(0).optional(),
+});
+
 // Cancel Car Booking Controller (also approves a guest's request)
 export const cancelCarBookingController = async (
   req: Request,
   res: Response,
 ) => {
-  const body = z
-    .object({
-      reason: text(500).optional(),
-      // Leave it out to charge what the cancellation policy says.
-      fee: z.number().int().min(0).optional(),
-    })
-    .parse(req.body ?? {});
+  const body = cancelCarBookingBody.parse(req.body ?? {});
   const booking = await findBooking(req);
   if (!["awaiting_payment", "confirmed"].includes(booking.status)) {
     throw new HttpError(409, "This booking can't be cancelled");
@@ -296,14 +299,16 @@ export const cancelCarBookingController = async (
   res.json(await toResponse(req, cancelled));
 };
 
+export const declineCarCancellationBody = z.object({
+  reason: text(500).min(1, "Tell the guest why"),
+});
+
 // Decline Cancellation Controller
 export const declineCarCancellationController = async (
   req: Request,
   res: Response,
 ) => {
-  const { reason } = z
-    .object({ reason: text(500).min(1, "Tell the guest why") })
-    .parse(req.body);
+  const { reason } = declineCarCancellationBody.parse(req.body);
   const booking = await findBooking(req);
   checkRefundPermission(req, booking);
   const updated = await CarBookingsModel.findOneAndUpdate(

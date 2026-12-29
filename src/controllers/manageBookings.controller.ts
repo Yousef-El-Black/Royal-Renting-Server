@@ -54,29 +54,29 @@ const checkRefundPermission = (req: Request, booking: Booking) => {
   }
 };
 
+export const getBookingsQuery = z.object({
+  tab: z
+    .enum([
+      "all",
+      "awaiting_payment",
+      "confirmed",
+      "staying",
+      "completed",
+      "cancelled",
+    ])
+    .default("all"),
+  apartmentId: objectId.optional(),
+  paymentMethod: paymentMethod.optional(),
+  // Bookings with at least one night in this period.
+  from: day.optional(),
+  to: day.optional(),
+  q: text(100).optional(),
+  page,
+});
+
 // Get Bookings Controller
 export const getBookingsController = async (req: Request, res: Response) => {
-  const query = z
-    .object({
-      tab: z
-        .enum([
-          "all",
-          "awaiting_payment",
-          "confirmed",
-          "staying",
-          "completed",
-          "cancelled",
-        ])
-        .default("all"),
-      apartmentId: objectId.optional(),
-      paymentMethod: paymentMethod.optional(),
-      // Bookings with at least one night in this period.
-      from: day.optional(),
-      to: day.optional(),
-      q: text(100).optional(),
-      page,
-    })
-    .parse(req.query);
+  const query = getBookingsQuery.parse(req.query);
   await expireUnpaid();
   const today = todayInCairo();
   const tabs: Record<typeof query.tab, QueryFilter<Booking>> = {
@@ -138,26 +138,26 @@ export const getBookingController = async (req: Request, res: Response) => {
   });
 };
 
+export const createStaffBookingBody = z.object({
+  apartmentId: objectId,
+  guestName: text(100).min(2),
+  guestPhone: text(30).min(5),
+  guestEmail: z.union([z.literal(""), z.email()]).default(""),
+  checkIn: day,
+  checkOut: day,
+  adults: z.number().int().min(1).max(50).default(1),
+  children: z.number().int().min(0).max(50).default(0),
+  // Set when the guest has already paid in full.
+  paidWith: paymentMethod.optional(),
+});
+
 // New Booking Controller (for bookings by phone or WhatsApp)
 export const createStaffBookingController = async (
   req: Request,
   res: Response,
 ) => {
   const { apartmentId, guestName, guestPhone, guestEmail, paidWith, ...stay } =
-    z
-      .object({
-        apartmentId: objectId,
-        guestName: text(100).min(2),
-        guestPhone: text(30).min(5),
-        guestEmail: z.union([z.literal(""), z.email()]).default(""),
-        checkIn: day,
-        checkOut: day,
-        adults: z.number().int().min(1).max(50).default(1),
-        children: z.number().int().min(0).max(50).default(0),
-        // Set when the guest has already paid in full.
-        paidWith: paymentMethod.optional(),
-      })
-      .parse(req.body);
+    createStaffBookingBody.parse(req.body);
   const apartment = await ApartmentsModel.findById(apartmentId);
   if (!apartment) throw new HttpError(404, "Apartment not found");
   const staffName = req.staff!.name;
@@ -177,9 +177,11 @@ export const createStaffBookingController = async (
   res.status(201).json(await toStaffBooking(req, booking));
 };
 
+export const confirmPaymentBody = z.object({ method: paymentMethod });
+
 // Record Payment Controller (cash, transfer or any payment outside Paymob)
 export const confirmPaymentController = async (req: Request, res: Response) => {
-  const { method } = z.object({ method: paymentMethod }).parse(req.body);
+  const { method } = confirmPaymentBody.parse(req.body);
   const booking = await findBooking(req);
   if (booking.status === "confirmed") {
     throw new HttpError(409, "This booking is already paid");
@@ -192,15 +194,15 @@ export const confirmPaymentController = async (req: Request, res: Response) => {
   res.json(await toStaffBooking(req, confirmed));
 };
 
+export const cancelBookingBody = z.object({
+  reason: text(500).optional(),
+  // Leave it out to charge what the cancellation policy says.
+  fee: z.number().int().min(0).optional(),
+});
+
 // Cancel Booking Controller
 export const cancelBookingController = async (req: Request, res: Response) => {
-  const body = z
-    .object({
-      reason: text(500).optional(),
-      // Leave it out to charge what the cancellation policy says.
-      fee: z.number().int().min(0).optional(),
-    })
-    .parse(req.body ?? {});
+  const body = cancelBookingBody.parse(req.body ?? {});
   const booking = await findBooking(req);
   if (!["awaiting_payment", "confirmed"].includes(booking.status)) {
     throw new HttpError(409, "This booking can't be cancelled");
@@ -240,21 +242,24 @@ export const changeBookingController = async (req: Request, res: Response) => {
     const approved = await approveChange(request, req.staff!.name);
     res.status(201).json(toChangeView(approved));
   } catch (err) {
-    await ChangeRequestsModel.deleteOne({ _id: request._id, status: "pending" });
+    await ChangeRequestsModel.deleteOne({
+      _id: request._id,
+      status: "pending",
+    });
     throw err;
   }
 };
 
+export const setDoorCodeBody = z.object({
+  code: z
+    .string()
+    .regex(/^\d{4,8}$/, "Use 4 to 8 digits")
+    .optional(),
+});
+
 // Set Door Code Controller
 export const setDoorCodeController = async (req: Request, res: Response) => {
-  const body = z
-    .object({
-      code: z
-        .string()
-        .regex(/^\d{4,8}$/, "Use 4 to 8 digits")
-        .optional(),
-    })
-    .parse(req.body ?? {});
+  const body = setDoorCodeBody.parse(req.body ?? {});
   const booking = await findBooking(req);
   const updated = await BookingsModel.findOneAndUpdate(
     { _id: booking._id, status: "confirmed" },
@@ -301,14 +306,14 @@ const TAB_STATUSES = {
   declined: ["declined", "expired"],
 } as const;
 
+export const getChangesQuery = z.object({
+  tab: z.enum(["pending", "approved", "declined"]).default("pending"),
+  page,
+});
+
 // Get Change Requests Controller
 export const getChangesController = async (req: Request, res: Response) => {
-  const query = z
-    .object({
-      tab: z.enum(["pending", "approved", "declined"]).default("pending"),
-      page,
-    })
-    .parse(req.query);
+  const query = getChangesQuery.parse(req.query);
   await expireUnpaid();
   const filter = { status: { $in: [...TAB_STATUSES[query.tab]] } };
   const [requests, total, pending] = await Promise.all([
@@ -321,7 +326,9 @@ export const getChangesController = async (req: Request, res: Response) => {
   ]);
   const bookings = await toBookingList(
     req,
-    await BookingsModel.find({ _id: { $in: requests.map((r) => r.bookingId) } }),
+    await BookingsModel.find({
+      _id: { $in: requests.map((r) => r.bookingId) },
+    }),
     true,
   );
   const byId = new Map(bookings.map((b) => [String(b._id), b]));
@@ -380,11 +387,13 @@ export const approveChangeController = async (req: Request, res: Response) => {
   return res.json(toChangeView(request));
 };
 
+export const declineChangeBody = z.object({
+  reason: text(500).min(1, "Tell the guest why"),
+});
+
 // Decline Change Request Controller
 export const declineChangeController = async (req: Request, res: Response) => {
-  const { reason } = z
-    .object({ reason: text(500).min(1, "Tell the guest why") })
-    .parse(req.body);
+  const { reason } = declineChangeBody.parse(req.body);
   const { request, booking } = await findChange(req);
   const declined = await ChangeRequestsModel.findOneAndUpdate(
     { _id: request._id, status: "pending" },

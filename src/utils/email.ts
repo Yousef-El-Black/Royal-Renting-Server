@@ -3,8 +3,7 @@ import { config } from "../config";
 import { getContent } from "./content";
 import { HttpError } from "./httpError";
 import { fill, getMessage } from "./messageTemplates";
-
-type Language = "ar" | "en";
+import { Language, commonLanguage } from "./locale";
 
 const transport = config.smtp.host
   ? nodemailer.createTransport({
@@ -51,12 +50,10 @@ export const sendSignInCode = async (
   language: Language,
 ) => {
   const { email } = await getMessage("sign_in_code");
+  const { subject, body } = email!;
+  const used = commonLanguage(language, subject, body);
   const values = { Code: code };
-  await sendEmail(
-    to,
-    fill(email!.subject[language], values),
-    fill(email!.body[language], values),
-  );
+  await sendEmail(to, fill(subject[used], values), fill(body[used], values));
 };
 
 const passwordLink = (token: string) => {

@@ -1,4 +1,4 @@
-export type Text = { ar: string; en: string };
+export type Text = { ar: string; en: string; [language: string]: string };
 export type MessageDefault = {
   // Guests can turn off each group in the app. "always" can't be turned off.
   group: "bookingUpdates" | "checkInReminder" | "checkInGuide" | "always";

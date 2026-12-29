@@ -8,13 +8,15 @@ import {
 import MessageTemplatesModel, {
   MessageTemplate,
 } from "../models/messageTemplates.model";
+import { LocalText } from "./locale";
 
-const mergeText = (
-  original: Text,
-  changed?: { ar?: string | null; en?: string | null } | null,
-): Text => ({
-  ar: changed?.ar || original.ar,
-  en: changed?.en || original.en,
+const mergeText = (original: Text, changed?: LocalText | null): Text => ({
+  ...original,
+  ...Object.fromEntries(
+    Object.entries(changed ?? {}).filter((entry): entry is [string, string] =>
+      Boolean(entry[1]),
+    ),
+  ),
 });
 
 const merge = (key: MessageKey, saved?: MessageTemplate | null) => {

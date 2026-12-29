@@ -22,6 +22,7 @@ import {
 import { HttpError } from "../utils/httpError";
 import { deleteUnusedImages } from "../utils/images";
 import { requestLanguage } from "../utils/locale";
+import { offeredLanguages } from "../utils/languages";
 
 // Get App Content Controller (what the app loads when it opens)
 export const getAppContentController = async (req: Request, res: Response) => {
@@ -62,7 +63,9 @@ const respond = async (key: ContentKey, res: Response) => {
 // Photos that were in the old content and are in no other place now.
 const cleanUp = (...old: unknown[]) =>
   deleteUnusedImages(
-    [...new Set(old.flatMap(contentImages))].map((id) => new Types.ObjectId(id)),
+    [...new Set(old.flatMap(contentImages))].map(
+      (id) => new Types.ObjectId(id),
+    ),
   );
 
 type Policies = ContentOf<"policies">;
@@ -71,7 +74,16 @@ type PublishedPolicies = {
   items: (Policies["items"][number] & { updatedAt?: Date | null })[];
 };
 
-const sameText = (a: object, b: object) => JSON.stringify(a) === JSON.stringify(b);
+type Words = Record<string, string>;
+const sameText = (a: Words, b: Words) =>
+  Object.keys({ ...a, ...b }).every(
+    (code) => (a[code] ?? "") === (b[code] ?? ""),
+  );
+// A translation into one more language isn't a change for those who accepted.
+const sameForReaders = (old: Words, next: Words) =>
+  Object.keys(old).every((code) => !old[code] || old[code] === next[code]);
+
+const hasText = (words: Words) => Object.values(words).some(Boolean);
 
 // Dates each policy by its last change, and says if any text changed.
 const datePolicies = (next: Policies, live: PublishedPolicies, now: Date) => {
@@ -79,14 +91,26 @@ const datePolicies = (next: Policies, live: PublishedPolicies, now: Date) => {
   const items = next.items.map((item) => {
     const old = live.items.find(({ key }) => key === item.key);
     const same =
-      old && sameText([old.title, old.body], [item.title, item.body]);
-    if (!same) changed = true;
+      old && sameText(old.title, item.title) && sameText(old.body, item.body);
+    if (
+      !old ||
+      !sameForReaders(old.title, item.title) ||
+      !sameForReaders(old.body, item.body) ||
+      // The first text of a policy that was empty.
+      (!hasText(old.body) && hasText(item.body))
+    ) {
+      changed = true;
+    }
     return { ...item, updatedAt: same ? (old.updatedAt ?? null) : now };
   });
   return { changed, policies: { ...next, items } };
 };
 
-const publish = async (key: ContentKey, content: unknown, staffName: string) => {
+const publish = async (
+  key: ContentKey,
+  content: unknown,
+  staffName: string,
+) => {
   const saved = await ContentModel.findById(key).lean();
   const now = new Date();
   let published = content;
@@ -179,12 +203,14 @@ export const getOriginalContentController = async (
 
 // Get Rule Values Controller (what texts can use from "Times and rules")
 export const getRuleValuesController = async (_req: Request, res: Response) => {
-  const rules = await getRules();
+  const [rules, offered] = await Promise.all([getRules(), offeredLanguages()]);
+  const languages = [...new Set(["ar", "en", ...offered])];
   res.json(
     RULE_TOKENS.map((token) => ({
       token,
-      ar: ruleText(token, rules, "ar"),
-      en: ruleText(token, rules, "en"),
+      ...Object.fromEntries(
+        languages.map((code) => [code, ruleText(token, rules, code)]),
+      ),
     })),
   );
 };

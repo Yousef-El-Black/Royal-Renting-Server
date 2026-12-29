@@ -5,7 +5,8 @@ import { objectId } from "../utils/objectId";
 
 // Upload Photo Controller
 export const uploadImageController = async (req: Request, res: Response) => {
-  if (!req.file) throw new HttpError(400, 'Send one photo in the "image" field');
+  if (!req.file)
+    throw new HttpError(400, 'Send one photo in the "image" field');
   const imageId = await saveImage(req.file.buffer);
   res.status(201).json({ imageId, url: imageUrl(req, imageId) });
 };

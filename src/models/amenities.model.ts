@@ -1,11 +1,9 @@
 import { Schema, model } from "mongoose";
+import { localTextField } from "./localText";
 
 const AmenitiesSchema = new Schema(
   {
-    name: {
-      ar: { type: String, required: true, trim: true },
-      en: { type: String, required: true, trim: true },
-    },
+    name: { ...localTextField, required: true },
     icon: { type: String, trim: true, default: "" },
     visible: { type: Boolean, default: true },
     sortOrder: { type: Number, default: 0 },

@@ -16,7 +16,7 @@ import { toStaffCarBookings } from "../utils/carViews";
 import { ExcelColumn, PdfPage, sendFile, toExcel } from "../utils/files";
 import { guestTotals } from "../utils/guestAccounts";
 import { HttpError } from "../utils/httpError";
-import { Language, requestLanguage } from "../utils/locale";
+import { Language, pickText, requestLanguage } from "../utils/locale";
 import { formatDay } from "../utils/format";
 import { occupancy } from "../utils/occupancy";
 import {
@@ -30,16 +30,16 @@ import { addDays, cairoDay, todayInCairo } from "../utils/pricing";
 import { buildReport, revenueByType, soldBookings } from "../utils/reports";
 import { Transaction, transactions } from "../utils/transactions";
 
+export const recordVisitBody = z.object({
+  deviceId: z.string().regex(/^[\w-]{8,64}$/, "Send a random id"),
+  platform: z.enum(PLATFORMS),
+  // True when the guest opens the page of an apartment or a car.
+  viewed: z.boolean().default(false),
+});
+
 // Record App Visit Controller (counts phones, not people)
 export const recordVisitController = async (req: Request, res: Response) => {
-  const { deviceId, platform, viewed } = z
-    .object({
-      deviceId: z.string().regex(/^[\w-]{8,64}$/, "Send a random id"),
-      platform: z.enum(PLATFORMS),
-      // True when the guest opens the page of an apartment or a car.
-      viewed: z.boolean().default(false),
-    })
-    .parse(req.body);
+  const { deviceId, platform, viewed } = recordVisitBody.parse(req.body);
   const visit = { deviceId, day: todayInCairo() };
   const update = { $set: { platform, ...(viewed && { viewed }) } };
   try {
@@ -126,7 +126,11 @@ export const getOverviewController = async (req: Request, res: Response) => {
     ? await Promise.all(lastMonths.map(revenueByType))
     : null;
   const list = async (day: object) =>
-    toBookingList(req, await BookingsModel.find({ ...confirmed, ...day }), true);
+    toBookingList(
+      req,
+      await BookingsModel.find({ ...confirmed, ...day }),
+      true,
+    );
   res.json({
     today,
     revenue: revenue && revenue[5],
@@ -150,6 +154,9 @@ export const getOverviewController = async (req: Request, res: Response) => {
   });
 };
 
+const fileLanguage = (req: Request): Language =>
+  requestLanguage(req) === "ar" ? "ar" : "en";
+
 const readRequest = (req: Request) => {
   const language = requestLanguage(req);
   return { language, periods: readPeriod(periodQuery.parse(req.query)) };
@@ -160,6 +167,12 @@ export const getReportController = async (req: Request, res: Response) => {
   const { language, periods } = readRequest(req);
   res.json(await buildReport(periods, language));
 };
+
+// The files' own words exist in Arabic and English only.
+const readFileRequest = (req: Request) => ({
+  ...readRequest(req),
+  language: fileLanguage(req),
+});
 
 const clock = new Intl.DateTimeFormat("en-GB", {
   timeZone: "Africa/Cairo",
@@ -209,7 +222,7 @@ const bookingRows = async (period: Period, language: Language) => {
     ...stays.map((booking) => ({
       ...booking,
       type: "apartment" as const,
-      unit: booking.apartmentTitle?.[language],
+      unit: pickText(booking.apartmentTitle, language),
       from: booking.checkIn,
       to: booking.checkOut,
       length: booking.nights.length,
@@ -217,7 +230,7 @@ const bookingRows = async (period: Period, language: Language) => {
     ...cars.map((booking) => ({
       ...booking,
       type: "car" as const,
-      unit: booking.carName?.[language],
+      unit: pickText(booking.carName, language),
       from: moment(booking.pickUpAt),
       to: moment(booking.dropOffAt),
       length: booking.days,
@@ -228,7 +241,7 @@ const bookingRows = async (period: Period, language: Language) => {
 
 // Export Bookings Controller
 export const exportBookingsController = async (req: Request, res: Response) => {
-  const { language, periods } = readRequest(req);
+  const { language, periods } = readFileRequest(req);
   const word = (key?: string | null) => exportText(key ?? null, language);
   const columns: ExcelColumn<BookingRow>[] = [
     { title: "booking", value: (row) => row.number },
@@ -254,14 +267,14 @@ export const exportBookingsController = async (req: Request, res: Response) => {
 
 // Export Payments Controller
 export const exportPaymentsController = async (req: Request, res: Response) => {
-  const { language, periods } = readRequest(req);
+  const { language, periods } = readFileRequest(req);
   const word = (key: string | null) => exportText(key, language);
   const columns: ExcelColumn<Transaction>[] = [
     { title: "number", value: (row) => row.number },
     { title: "booking", value: (row) => row.bookingNumber },
     { title: "type", value: (row) => word(row.bookingType) },
     { title: "guest", width: 26, value: (row) => row.guestName },
-    { title: "unit", width: 26, value: (row) => row.unit?.[language] },
+    { title: "unit", width: 26, value: (row) => pickText(row.unit, language) },
     { title: "method", value: (row) => word(row.method) },
     // Refunds are negative, so the column adds up to the net revenue.
     {
@@ -282,7 +295,7 @@ export const exportPaymentsController = async (req: Request, res: Response) => {
 
 // Export Guests Controller (all accounts)
 export const exportGuestsController = async (req: Request, res: Response) => {
-  const language = requestLanguage(req);
+  const language = fileLanguage(req);
   const [guests, totals] = await Promise.all([
     GuestsModel.find().sort({ _id: -1 }).lean(),
     guestTotals(),
@@ -325,16 +338,15 @@ const occupancyTable = (
       { title: word("availableNights"), share: 16, number: true },
       { title: word("occupancy"), share: 14, number: true },
     ],
-    [
-      ...data.apartments,
-      { ...data, title: word("total"), area: "" },
-    ].map((row) => [
-      row.title,
-      row.area,
-      String(row.booked),
-      String(row.available),
-      `${row.occupancy}%`,
-    ]),
+    [...data.apartments, { ...data, title: word("total"), area: "" }].map(
+      (row) => [
+        row.title,
+        row.area,
+        String(row.booked),
+        String(row.available),
+        `${row.occupancy}%`,
+      ],
+    ),
   );
 };
 
@@ -346,7 +358,7 @@ export const exportOccupancyController = async (
   const {
     language,
     periods: { current },
-  } = readRequest(req);
+  } = readFileRequest(req);
   const page = new PdfPage(language).title(
     exportText("occupancy", language),
     periodText(current, language),
@@ -357,7 +369,7 @@ export const exportOccupancyController = async (
 
 // Export Full Report Controller
 export const exportReportController = async (req: Request, res: Response) => {
-  const { language, periods } = readRequest(req);
+  const { language, periods } = readFileRequest(req);
   const word = (key: string | null) => exportText(key, language);
   const egp = (amount: number) => money(amount, language);
   const report = await buildReport(periods, language);
@@ -369,10 +381,7 @@ export const exportReportController = async (req: Request, res: Response) => {
       [word("nightsBooked"), String(report.nightsBooked)],
       [word("averageRate"), egp(report.averageNightlyRate)],
       [word("averageStay"), String(report.averageStay)],
-      [
-        word("bookings"),
-        String(report.apartmentBookings + report.carBookings),
-      ],
+      [word("bookings"), String(report.apartmentBookings + report.carBookings)],
     ])
     .heading(word("funnel"))
     .table(
@@ -424,7 +433,12 @@ export const exportReportController = async (req: Request, res: Response) => {
     )
     .heading(word("occupancy"));
   occupancyTable(page, await occupancy(periods.current, language), language);
-  sendFile(res, fileName("report", periods.current), "pdf", await page.finish());
+  sendFile(
+    res,
+    fileName("report", periods.current),
+    "pdf",
+    await page.finish(),
+  );
 };
 
 // Get Receipt Controller (of one payment or refund)
@@ -437,7 +451,7 @@ export const getReceiptController = async (req: Request, res: Response) => {
     ? await transactions({ $match: { number: number.data } }, { $limit: 1 })
     : [];
   if (!row) throw new HttpError(404, "Transaction not found");
-  const language = requestLanguage(req);
+  const language = fileLanguage(req);
   const word = (key: string | null) => exportText(key, language);
   const page = new PdfPage(language)
     .title(`${word("receipt")} ${row.number}`, moment(row.at))
@@ -447,7 +461,7 @@ export const getReceiptController = async (req: Request, res: Response) => {
       [word("guest"), row.guestName],
       [word("method"), word(row.method)],
       [word("booking"), row.bookingNumber],
-      [word("unit"), row.unit?.[language] ?? ""],
+      [word("unit"), pickText(row.unit, language)],
     ]);
   sendFile(res, `royal-rent-${row.number}`, "pdf", await page.finish());
 };

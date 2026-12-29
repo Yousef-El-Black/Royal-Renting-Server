@@ -4,9 +4,19 @@ import { MESSAGE_KEYS, MessageKey, messageDefault } from "../config/messages";
 import MessageTemplatesModel from "../models/messageTemplates.model";
 import { sendEmail } from "../utils/email";
 import { HttpError } from "../utils/httpError";
-import { fill, getMessage, getMessages, usedVariables } from "../utils/messageTemplates";
+import {
+  fill,
+  getMessage,
+  getMessages,
+  usedVariables,
+} from "../utils/messageTemplates";
 import { formatDay, formatMoment, formatMoney } from "../utils/format";
-import { Language } from "../utils/locale";
+import {
+  Language,
+  checkLanguages,
+  commonLanguage,
+  languageCode,
+} from "../utils/locale";
 import { addDays, todayInCairo } from "../utils/pricing";
 
 const text = (max: number) =>
@@ -15,7 +25,10 @@ const text = (max: number) =>
       ar: z.string().trim().min(1).max(max),
       en: z.string().trim().min(1).max(max),
     })
-    .partial();
+    .partial()
+    // Any other language. Empty removes it, and guests get English.
+    .catchall(z.string().trim().max(max))
+    .superRefine(checkLanguages);
 
 const readKey = (req: Request): MessageKey => {
   const key = MESSAGE_KEYS.find((item) => item === req.params.key);
@@ -28,20 +41,21 @@ export const getMessagesController = async (_req: Request, res: Response) => {
   res.json(await getMessages());
 };
 
+export const updateMessageBody = z
+  .object({
+    app: z
+      .object({ on: z.boolean(), title: text(150), body: text(500) })
+      .partial(),
+    email: z
+      .object({ on: z.boolean(), subject: text(200), body: text(5000) })
+      .partial(),
+  })
+  .partial();
+
 // Update Message Controller
 export const updateMessageController = async (req: Request, res: Response) => {
   const key = readKey(req);
-  const input = z
-    .object({
-      app: z
-        .object({ on: z.boolean(), title: text(150), body: text(500) })
-        .partial(),
-      email: z
-        .object({ on: z.boolean(), subject: text(200), body: text(5000) })
-        .partial(),
-    })
-    .partial()
-    .parse(req.body);
+  const input = updateMessageBody.parse(req.body);
   const { app, email, variables } = messageDefault(key);
   if ((input.app && !app) || (input.email && !email)) {
     throw new HttpError(400, "This message isn't sent this way");
@@ -56,16 +70,27 @@ export const updateMessageController = async (req: Request, res: Response) => {
         changes[`${channel}.${field}`] = value;
         continue;
       }
-      for (const [language, words] of Object.entries(value)) {
+      for (const [language, words] of Object.entries(
+        value as Record<string, string>,
+      )) {
         const unknown = usedVariables(words).find(
           (name) => !(variables as readonly string[]).includes(name),
         );
         if (unknown) {
-          throw new HttpError(400, `{${unknown}} can't be used in this message`, {
-            variables,
-          });
+          throw new HttpError(
+            400,
+            `{${unknown}} can't be used in this message`,
+            {
+              variables,
+            },
+          );
         }
-        if (key === "sign_in_code" && field === "body" && !words.includes("{Code}")) {
+        if (
+          key === "sign_in_code" &&
+          field === "body" &&
+          words &&
+          !words.includes("{Code}")
+        ) {
           throw new HttpError(400, "The message must include {Code}");
         }
         changes[`${channel}.${field}.${language}`] = words;
@@ -113,18 +138,21 @@ const sample = (language: Language) => {
   };
 };
 
+export const testMessageBody = z.object({
+  language: languageCode.default("en"),
+});
+
 // Send a Test to My Email Controller
 export const testMessageController = async (req: Request, res: Response) => {
-  const { language } = z
-    .object({ language: z.enum(["ar", "en"]).default("en") })
-    .parse(req.body ?? {});
+  const { language } = testMessageBody.parse(req.body ?? {});
   const { email } = await getMessage(readKey(req));
   if (!email) throw new HttpError(400, "This message isn't sent by email");
-  const values = sample(language);
+  const used = commonLanguage(language, email.subject, email.body);
+  const values = sample(used);
   await sendEmail(
     req.staff!.email,
-    fill(email.subject[language], values),
-    fill(email.body[language], values),
+    fill(email.subject[used], values),
+    fill(email.body[used], values),
   );
   res.json({ message: "Test sent" });
 };

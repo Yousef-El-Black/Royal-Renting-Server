@@ -1,19 +1,13 @@
 import { Schema, model, InferSchemaType, HydratedDocument } from "mongoose";
-import {
-  PAYMENT_METHODS,
-  paymentFields,
-  refundFields,
-} from "./bookings.model";
+import { PAYMENT_METHODS, paymentFields, refundFields } from "./bookings.model";
+import { localTextField } from "./localText";
 
 export const CAR_SERVICES = ["with_driver", "self_drive"] as const;
 export const PLACE_TYPES = ["apartment", "airport", "address"] as const;
 
 const place = {
   type: { type: String, enum: PLACE_TYPES, required: true },
-  text: {
-    ar: { type: String, default: "" },
-    en: { type: String, default: "" },
-  },
+  text: localTextField,
 };
 
 const CarBookingsSchema = new Schema(
@@ -32,7 +26,7 @@ const CarBookingsSchema = new Schema(
       index: true,
     },
     // Copied, so an old booking still reads well if the car changes.
-    carName: { ar: String, en: String },
+    carName: localTextField,
     service: { type: String, enum: CAR_SERVICES, required: true },
     // The apartment booking whose address the car goes to.
     apartmentBookingId: { type: Schema.Types.ObjectId, ref: "Bookings" },

@@ -1,18 +1,14 @@
 import { Schema, model, InferSchemaType, HydratedDocument } from "mongoose";
 import { OPENS } from "./notifications.model";
+import { localTextField } from "./localText";
 
 export const AUDIENCES = ["offers", "upcoming", "selected"] as const;
-
-const text = {
-  ar: { type: String, trim: true, default: "" },
-  en: { type: String, trim: true, default: "" },
-};
 
 // A notification that staff write themselves.
 const CampaignsSchema = new Schema(
   {
-    title: text,
-    body: text,
+    title: localTextField,
+    body: localTextField,
     audience: { type: String, enum: AUDIENCES, required: true },
     guestIds: [Schema.Types.ObjectId],
     opens: {
@@ -34,6 +30,8 @@ const CampaignsSchema = new Schema(
 
 CampaignsSchema.index({ status: 1, sendAt: 1 });
 
-export type Campaign = HydratedDocument<InferSchemaType<typeof CampaignsSchema>>;
+export type Campaign = HydratedDocument<
+  InferSchemaType<typeof CampaignsSchema>
+>;
 
 export default model("Campaigns", CampaignsSchema);

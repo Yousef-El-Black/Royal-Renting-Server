@@ -102,9 +102,7 @@ export class PdfPage {
     const list = (text.match(RUNS) ?? []).map((run) => {
       // A bracket on its own belongs to the Arabic word next to it.
       const part = (this.rtl && MIRRORED[run]) || run;
-      const features = ARABIC.test(part)
-        ? { features: ["rtla" as const] }
-        : {};
+      const features = ARABIC.test(part) ? { features: ["rtla" as const] } : {};
       return { part, features, width: this.doc.widthOfString(part, features) };
     });
     return this.rtl ? list.reverse() : list;

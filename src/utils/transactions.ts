@@ -1,6 +1,7 @@
 import { PipelineStage } from "mongoose";
 import BookingsModel from "../models/bookings.model";
 import CarBookingsModel from "../models/carBookings.model";
+import { LocalText } from "./locale";
 
 export type Transaction = {
   // Empty while a booking waits for its payment.
@@ -17,7 +18,7 @@ export type Transaction = {
   bookingNumber: string;
   guestName: string;
   unitId: unknown;
-  unit: { ar?: string; en?: string };
+  unit: LocalText;
 };
 
 const rows = (
@@ -154,5 +155,9 @@ export const totalsByStatus = async (from: Date, to: Date) => {
   };
   const collected = find("successful");
   const refunded = find("refunded");
-  return { collected, refunded, netRevenue: collected.amount - refunded.amount };
+  return {
+    collected,
+    refunded,
+    netRevenue: collected.amount - refunded.amount,
+  };
 };

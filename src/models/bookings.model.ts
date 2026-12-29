@@ -1,4 +1,5 @@
 import { Schema, model, InferSchemaType, HydratedDocument } from "mongoose";
+import { localTextField } from "./localText";
 
 export const PAYMENT_METHODS = [
   "card",
@@ -45,7 +46,7 @@ const BookingsSchema = new Schema(
       index: true,
     },
     // Copied, so an old booking still reads well if the apartment changes.
-    apartmentTitle: { ar: String, en: String },
+    apartmentTitle: localTextField,
 
     checkIn: { type: String, required: true },
     checkOut: { type: String, required: true },

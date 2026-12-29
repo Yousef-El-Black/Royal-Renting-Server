@@ -1,15 +1,18 @@
 import { Request, Response } from "express";
 import { z } from "zod";
 import ApartmentsModel from "../models/apartments.model";
-import BookingRulesModel, { ON_REQUEST, getRules } from "../models/bookingRules.model";
+import BookingRulesModel, {
+  ON_REQUEST,
+  getRules,
+} from "../models/bookingRules.model";
 import RuleChangesModel from "../models/ruleChanges.model";
 import { time } from "../utils/apartmentInput";
 import { HttpError } from "../utils/httpError";
-import { requestLanguage } from "../utils/locale";
+import { pickDetail, requestLanguage } from "../utils/locale";
 
 const count = (min: number, max: number) => z.number().int().min(min).max(max);
 
-const rulesBody = z
+export const rulesBody = z
   .object({
     checkInTime: time,
     checkOutTime: time,
@@ -67,7 +70,10 @@ export const updateRulesController = async (req: Request, res: Response) => {
     throw new HttpError(400, "The minimum stay is longer than the maximum");
   }
   if (next.refundDaysFrom > next.refundDaysTo) {
-    throw new HttpError(400, "The shortest refund time is longer than the longest");
+    throw new HttpError(
+      400,
+      "The shortest refund time is longer than the longest",
+    );
   }
   const changes = Object.entries(input)
     .filter(([rule, to]) => JSON.stringify(old[rule]) !== JSON.stringify(to))
@@ -89,11 +95,13 @@ export const updateRulesController = async (req: Request, res: Response) => {
 
 const PAGE_SIZE = 20;
 
+export const getRuleChangesQuery = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+});
+
 // Get Change Log Controller
 export const getRuleChangesController = async (req: Request, res: Response) => {
-  const { page } = z
-    .object({ page: z.coerce.number().int().min(1).default(1) })
-    .parse(req.query);
+  const { page } = getRuleChangesQuery.parse(req.query);
   const [changes, total] = await Promise.all([
     RuleChangesModel.find()
       .sort({ _id: -1 })
@@ -122,10 +130,7 @@ export const getExceptionsController = async (req: Request, res: Response) => {
     };
     return {
       _id: apartment._id,
-      title: (
-        apartment.details.find(({ lang }) => lang === language) ??
-        apartment.details[0]
-      )?.title,
+      title: pickDetail(apartment.details, language)?.title,
       rules: Object.fromEntries(
         Object.entries(own).filter(
           ([rule, value]) =>

@@ -1,16 +1,11 @@
 import { Schema, model } from "mongoose";
+import { localTextField } from "./localText";
 
 const AreasSchema = new Schema(
   {
-    name: {
-      ar: { type: String, required: true, trim: true },
-      en: { type: String, required: true, trim: true },
-    },
+    name: { ...localTextField, required: true },
     // Shown after the area name, as in "Fifth Settlement, New Cairo".
-    city: {
-      ar: { type: String, required: true, trim: true },
-      en: { type: String, required: true, trim: true },
-    },
+    city: { ...localTextField, required: true },
     visible: { type: Boolean, default: true },
     sortOrder: { type: Number, default: 0 },
   },

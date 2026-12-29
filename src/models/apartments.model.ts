@@ -1,4 +1,5 @@
 import { Schema, model, InferSchemaType, HydratedDocument } from "mongoose";
+import { localTextField } from "./localText";
 
 export const PHOTO_ROOMS = [
   "living_room",
@@ -43,10 +44,7 @@ const ApartmentsSchema = new Schema(
         _id: false,
         imageId: { type: Schema.Types.ObjectId, required: true },
         room: { type: String, enum: PHOTO_ROOMS, default: "other" },
-        caption: {
-          ar: { type: String, trim: true, default: "" },
-          en: { type: String, trim: true, default: "" },
-        },
+        caption: localTextField,
       },
     ],
     amenityIds: [{ type: Schema.Types.ObjectId, ref: "Amenities" }],

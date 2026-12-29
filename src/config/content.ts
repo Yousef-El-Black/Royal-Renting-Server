@@ -1,19 +1,15 @@
 import { z } from "zod";
 import { objectId } from "../utils/objectId";
 import { usedTokens, RULE_TOKENS } from "./ruleTokens";
+import { languageCode, localText } from "../utils/locale";
 
 // Everything the dashboard's "App control" pages can change, with the original
 // content from the design. Saved content replaces a whole section.
 
-const text = (max: number, min = 0) =>
-  z.object({
-    ar: z.string().trim().min(min).max(max),
-    en: z.string().trim().min(min).max(max),
-  });
 // Can use the values of "Times and rules", as in "{freeCancelHours} hours".
 const linkedText = (max: number, min = 0) =>
-  text(max, min).superRefine((value, ctx) => {
-    for (const token of usedTokens(`${value.ar} ${value.en}`)) {
+  localText(max, min).superRefine((value, ctx) => {
+    for (const token of usedTokens(Object.values(value).join(" "))) {
       if (!(RULE_TOKENS as readonly string[]).includes(token)) {
         ctx.addIssue(`{${token}} isn't one of: ${RULE_TOKENS.join(", ")}`);
       }
@@ -25,7 +21,12 @@ const moment = z.iso.datetime({ offset: true }).nullable();
 const exactly =
   (key: "key", keys: readonly string[]) =>
   (items: { key: string }[], ctx: z.core.$RefinementCtx) => {
-    if (items.map((item) => item[key]).sort().join() !== [...keys].sort().join()) {
+    if (
+      items
+        .map((item) => item[key])
+        .sort()
+        .join() !== [...keys].sort().join()
+    ) {
       ctx.addIssue(`Send each of these once: ${keys.join(", ")}`);
     }
   };
@@ -44,15 +45,17 @@ const home = z
       .object({
         key: z.enum(HOME_SECTIONS),
         visible: z.boolean(),
-        title: text(80),
-        description: text(200),
+        title: localText(80),
+        description: localText(200),
         opens: z.enum(["cars", "search", "favorites", "none"]),
         showFrom: moment,
         showUntil: moment,
       })
       .refine(
         ({ showFrom, showUntil }) =>
-          !showFrom || !showUntil || Date.parse(showFrom) < Date.parse(showUntil),
+          !showFrom ||
+          !showUntil ||
+          Date.parse(showFrom) < Date.parse(showUntil),
         "The end must be after the start",
       ),
   )
@@ -77,8 +80,8 @@ const welcome = z
   .array(
     z.object({
       visible: z.boolean(),
-      title: text(80, 1),
-      description: text(300),
+      title: localText(80, 1),
+      description: localText(300),
       // Without a photo, the app shows the one it ships with.
       imageId: image,
     }),
@@ -95,8 +98,8 @@ const emptyScreens = z
   .array(
     z.object({
       key: z.enum(EMPTY_SCREENS),
-      title: text(80, 1),
-      description: text(300),
+      title: localText(80, 1),
+      description: localText(300),
     }),
   )
   .superRefine(exactly("key", EMPTY_SCREENS));
@@ -119,7 +122,7 @@ const search = z
   });
 
 const houseRules = z
-  .array(z.object({ visible: z.boolean(), text: text(200, 1) }))
+  .array(z.object({ visible: z.boolean(), text: localText(200, 1) }))
   .max(50);
 
 export const FAQ_SECTIONS = [
@@ -155,7 +158,7 @@ const policies = z.object({
     .array(
       z.object({
         key: z.enum(POLICIES),
-        title: text(100, 1),
+        title: localText(100, 1),
         body: linkedText(20_000),
       }),
     )
@@ -174,7 +177,7 @@ const identity = z.object({
     secondaryText: colour,
   }),
   splash: z.object({
-    text: text(80),
+    text: localText(80),
     seconds: z.number().min(0.5).max(5),
   }),
   whatsappButton: z.boolean(),
@@ -192,11 +195,15 @@ const settings = z.object({
     whatsapp: phone,
     phone,
     email: z.email(),
-    address: text(200),
+    address: localText(200),
   }),
   languages: z
-    .object({ ar: z.boolean(), en: z.boolean() })
-    .refine(({ ar, en }) => ar || en, "Keep at least one language"),
+    // Add a language by its code, as in "fr": true.
+    .record(languageCode, z.boolean())
+    .refine(
+      (list) => Object.values(list).some(Boolean),
+      "Keep at least one language",
+    ),
   signIn: z.object({
     // Google and Apple can be turned on once their accounts are connected.
     google: z.literal(false, "Sign in with Google isn't connected yet"),
@@ -210,7 +217,7 @@ const settings = z.object({
     saveCard: z.boolean(),
   }),
   version: z.object({ ios: version, android: version, required: z.boolean() }),
-  maintenance: z.object({ on: z.boolean(), message: text(300, 1) }),
+  maintenance: z.object({ on: z.boolean(), message: localText(300, 1) }),
 });
 
 const messaging = z.object({
@@ -221,7 +228,7 @@ const messaging = z.object({
     .max(60)
     .regex(/^[^<>"\r\n]+$/, "Use letters and numbers only"),
   replyTo: z.union([z.literal(""), z.email()]),
-  whatsapp: z.object({ on: z.boolean(), message: text(500) }),
+  whatsapp: z.object({ on: z.boolean(), message: localText(500) }),
 });
 
 const NO_IMAGE = { imageId: null };
@@ -375,7 +382,10 @@ export const CONTENT = {
       {
         visible: true,
         section: "booking",
-        question: { ar: "هل يمكنني تمديد إقامتي؟", en: "Can I extend my stay?" },
+        question: {
+          ar: "هل يمكنني تمديد إقامتي؟",
+          en: "Can I extend my stay?",
+        },
         answer: {
           ar: "نعم، إذا كانت الشقة متاحة. اطلب التمديد من تفاصيل الحجز حتى الساعة {extendUntilTime} يوم المغادرة.",
           en: "Yes, if the apartment is free. Ask for it in your booking details until {extendUntilTime} on the check-out day.",

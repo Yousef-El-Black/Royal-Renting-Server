@@ -29,14 +29,17 @@ const findMine = async (req: Request) => {
   return booking;
 };
 
+export const createCarBookingBody = z.object({
+  ...rentalFields,
+  hasLicence: z.boolean().default(false),
+});
+
 // Create Car Booking Controller (holds the car until the payment time ends)
 export const createCarBookingController = async (
   req: Request,
   res: Response,
 ) => {
-  const { carId, hasLicence, ...rental } = z
-    .object({ ...rentalFields, hasLicence: z.boolean().default(false) })
-    .parse(req.body);
+  const { carId, hasLicence, ...rental } = createCarBookingBody.parse(req.body);
   const guest = req.guest!;
   if (!guest.fullName) {
     throw new HttpError(409, "Complete your profile before booking");
@@ -68,19 +71,23 @@ export const createCarBookingController = async (
   res.status(201).json(await toResponse(req, booking));
 };
 
+export const getMyCarBookingsQuery = z.object({
+  tab: z.enum(["upcoming", "past", "cancelled"]).default("upcoming"),
+});
+
 // Get My Car Bookings Controller
 export const getMyCarBookingsController = async (
   req: Request,
   res: Response,
 ) => {
-  const { tab } = z
-    .object({ tab: z.enum(["upcoming", "past", "cancelled"]).default("upcoming") })
-    .parse(req.query);
+  const { tab } = getMyCarBookingsQuery.parse(req.query);
   await expireUnpaidCars();
   const now = new Date();
   const filters = {
     upcoming: {
-      status: { $in: ["awaiting_payment", "confirmed"] as CarBooking["status"][] },
+      status: {
+        $in: ["awaiting_payment", "confirmed"] as CarBooking["status"][],
+      },
       dropOffAt: { $gt: now },
     },
     past: { status: "confirmed" as const, dropOffAt: { $lte: now } },
@@ -94,7 +101,10 @@ export const getMyCarBookingsController = async (
 };
 
 // Get My Car Booking Controller
-export const getMyCarBookingController = async (req: Request, res: Response) => {
+export const getMyCarBookingController = async (
+  req: Request,
+  res: Response,
+) => {
   res.json(await toResponse(req, await findMine(req)));
 };
 
@@ -117,14 +127,16 @@ export const getCarCancellationController = async (
   res.json(await carCancellationTerms(booking));
 };
 
+export const cancelMyCarBookingBody = z.object({
+  reason: z.string().trim().max(500).optional(),
+});
+
 // Cancel My Car Booking Controller
 export const cancelMyCarBookingController = async (
   req: Request,
   res: Response,
 ) => {
-  const { reason } = z
-    .object({ reason: z.string().trim().max(500).optional() })
-    .parse(req.body ?? {});
+  const { reason } = cancelMyCarBookingBody.parse(req.body ?? {});
   const booking = await findMine(req);
   checkCanCancel(booking);
   const terms = await carCancellationTerms(booking);

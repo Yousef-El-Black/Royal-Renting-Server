@@ -11,6 +11,7 @@ import { arrivalTime, departureTime, expireUnpaid } from "./bookings";
 import { guideAvailableAt, waitsForId } from "./bookingViews";
 import { notifyRental, notifyStay, sendWaitingEmails } from "./notifications";
 import { addDays, cairoTime, todayInCairo } from "./pricing";
+import { pickText } from "./locale";
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
@@ -119,7 +120,9 @@ const driverDetails = async () => {
       { detailsSentAt: { $ne: null } },
       {
         sendDetailsAutomatically: true,
-        pickUpAt: { $lte: new Date(now.getTime() + driverDetailsHours * HOUR_MS) },
+        pickUpAt: {
+          $lte: new Date(now.getTime() + driverDetailsHours * HOUR_MS),
+        },
       },
     ],
   });
@@ -134,10 +137,12 @@ const driverDetails = async () => {
   }
 };
 
-export const audienceFilter = async (
-  { audience, guestIds, title }: Pick<Campaign, "audience" | "guestIds" | "title">,
-) => {
-  const languages = (["ar", "en"] as const).filter((lang) => title?.[lang]);
+export const audienceFilter = async ({
+  audience,
+  guestIds,
+  title,
+}: Pick<Campaign, "audience" | "guestIds" | "title">) => {
+  const languages = Object.keys(title ?? {}).filter((lang) => title?.[lang]);
   const ids =
     audience === "selected"
       ? guestIds
@@ -150,8 +155,14 @@ export const audienceFilter = async (
         : null;
   return {
     status: "active" as const,
-    // Written in one language, it reaches only the guests who use it.
-    language: { $in: languages },
+    // It reaches the guests who use a language it's written in. Those with a
+    // language added later read English when their own is missing.
+    language:
+      languages.includes("en") && !languages.includes("ar")
+        ? { $ne: "ar" }
+        : languages.includes("en")
+          ? { $exists: true }
+          : { $in: languages },
     ...(ids && { _id: { $in: ids } }),
     ...(audience === "offers" && { offersOptIn: true }),
   };
@@ -169,8 +180,8 @@ const sendCampaign = async (campaign: Campaign) => {
         $setOnInsert: {
           guestId: guest._id,
           key: "campaign",
-          title: campaign.title?.[guest.language],
-          body: campaign.body?.[guest.language],
+          title: pickText(campaign.title, guest.language),
+          body: pickText(campaign.body, guest.language),
           opens: campaign.opens,
           inApp: true,
           email: { status: "none", attempts: 0 },

@@ -11,7 +11,7 @@ import ReviewsModel from "../models/reviews.model";
 import { arrivalTime, departureTime } from "./bookings";
 import { canEncrypt } from "./encryption";
 import { imageUrl } from "./images";
-import { requestLanguage } from "./locale";
+import { pickDetail, pickText, requestLanguage } from "./locale";
 import { toRefundView } from "./payments";
 import { todayInCairo } from "./pricing";
 import { canReview } from "./reviews";
@@ -75,7 +75,7 @@ const summary = (
   stage: stage(booking, todayInCairo()),
   apartment: {
     _id: booking.apartmentId,
-    title: booking.apartmentTitle?.[requestLanguage(req)],
+    title: pickText(booking.apartmentTitle, requestLanguage(req)),
     cover: apartment?.photos[0]
       ? imageUrl(req, apartment.photos[0].imageId)
       : null,
@@ -146,16 +146,14 @@ export const toGuestBooking = async (req: Request, booking: Booking) => {
   const area = apartment?.areaId
     ? await AreasModel.findById(apartment.areaId)
     : null;
-  const text =
-    apartment?.details.find((item) => item.lang === lang) ??
-    apartment?.details[0];
+  const text = pickDetail(apartment?.details, lang);
   const confirmed = booking.status === "confirmed";
   const review = await ReviewsModel.findOne({ bookingId: booking._id });
   return {
     ...summary(req, booking, apartment, changes.get(booking.id)),
     ...money(booking),
     location: area
-      ? { name: area.name?.[lang], city: area.city?.[lang] }
+      ? { name: pickText(area.name, lang), city: pickText(area.city, lang) }
       : null,
     // Shared only once the booking is confirmed.
     address: confirmed ? (text?.address ?? null) : null,

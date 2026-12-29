@@ -59,6 +59,24 @@ http://localhost:3000/api/preferences/onboarding
 
 When testing from a phone or emulator, replace `localhost` with an address that the device can reach. Do not route requests through a public CORS proxy such as `corsproxy.io`; it is not part of this project and may block requests independently of this API.
 
+## API reference
+
+[docs/API.md](docs/API.md) lists every endpoint: who can call it, each field with its type and whether it's required, an example, the answer and the errors. A running server shows the same at `/api/docs`, where each endpoint can be tried, and `/api/docs/openapi.json` can be imported into Postman.
+
+Both come from the checks that the server runs on each request, so fields and limits stay correct. For a new endpoint, add an entry in `src/docs` and run `npm run docs`. A test fails when an endpoint has no entry or `docs/API.md` is out of date.
+
+## Languages
+
+The app can have any number of languages. Arabic and English are always needed; the rest are optional.
+
+1. Turn the language on in the dashboard's settings by its two-letter code: `PUT /api/content/manage/settings` with `"languages": { "ar": true, "en": true, "fr": true }`.
+2. Send its texts next to the others wherever a text has languages, as in `{ "ar": "الزمالك", "en": "Zamalek", "fr": "Zamalek" }`. An apartment takes one more item in `details`, with `"lang": "fr"`.
+3. `GET /api/content/texts/manage?tab=untranslated` lists the app's texts that still miss a language.
+
+`GET /api/languages` lists the languages for the app's language screen, each with its name and `direction` (`rtl` or `ltr`). The app sends the chosen one in `X-Locale`. A text without a translation is shown in English, and so is every text when the language isn't on.
+
+Automatic messages are written in the language that the guest saved, or wholly in English until that message is translated. The words in Excel and PDF files are in Arabic or English only.
+
 ## API
 
 | Method | Endpoint | Description |
@@ -200,7 +218,7 @@ If no onboarding item has that ID, the API responds with `404 Not Found`.
 
 ## Apartments
 
-Guests get texts in the language of `X-Locale` (`ar` or `en`). They never get the address, the exact position (it is rounded to about 1 km) or the Wi-Fi details. Staff read those from `/api/apartments/manage`.
+Guests get texts in the language of `X-Locale`. They never get the address, the exact position (it is rounded to about 1 km) or the Wi-Fi details. Staff read those from `/api/apartments/manage`.
 
 ### Create or update an apartment
 
@@ -467,7 +485,7 @@ All of these need `content:edit`.
 }
 ```
 
-`audience` is `offers` (guests who accept offers), `upcoming` (guests with a stay ahead) or `selected` with `guestIds`. Written in one language, it reaches only the guests who use it. Without `sendAt` it leaves within a minute.
+`audience` is `offers` (guests who accept offers), `upcoming` (guests with a stay ahead) or `selected` with `guestIds`. Written only in Arabic, it reaches only the guests who use Arabic. Written in English too, it also reaches guests whose language is missing. Without `sendAt` it leaves within a minute.
 
 The original texts are in `src/config/messages.ts`.
 
@@ -498,7 +516,7 @@ Every payment and refund has its own number, such as `PM-10042`. A cancelled boo
 | `GET` | `/api/reports/payments.xlsx` | `payments:view` | Payments and refunds |
 | `GET` | `/api/reports/guests.xlsx` | `bookings:manage` | All guest accounts |
 
-Add `?period=week`, `month` (the default), `quarter`, `year`, or `custom` with `from` and `to`. Files follow the language in `X-Locale`.
+Add `?period=week`, `month` (the default), `quarter`, `year`, or `custom` with `from` and `to`. Files are in Arabic with `X-Locale: ar`, and in English otherwise.
 
 ## App content
 
@@ -541,7 +559,7 @@ Texts, questions and policies can use values such as `{freeCancelHours}` and `{c
 | --- | --- | --- |
 | `POST` | `/api/content/texts/import` | Load the list from the app's code. Needs `settings:manage` |
 | `GET` | `/api/content/texts/manage?tab=all&section=&q=&page=1` | Tabs: `all`, `untranslated`, `edited` |
-| `PATCH` | `/api/content/texts/manage/:key` | Change `ar` or `en`, as a draft |
+| `PATCH` | `/api/content/texts/manage/:key` | Change `ar`, `en` or any other language, as a draft |
 | `POST` | `/api/content/texts/publish` | Publish every edited text |
 | `POST` | `/api/content/texts/restore` | Back to the original words, as drafts: `{ "keys": [] }` |
 
@@ -572,4 +590,5 @@ The list starts empty. Import it once the app's keys are ready, and again with e
 | `npm run build` | Compile TypeScript into `dist/` |
 | `npm run start` | Run the compiled server from `dist/` |
 | `npm run create-admin` | Create the first system admin |
+| `npm run docs` | Write `docs/API.md` from `src/docs` |
 | `npm test` | Run the automated test suite. The first run downloads MongoDB for the tests |

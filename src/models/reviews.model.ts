@@ -1,4 +1,5 @@
 import { Schema, model, InferSchemaType, HydratedDocument } from "mongoose";
+import { localTextField } from "./localText";
 
 // "What did you like?" in the app.
 export const LIKED = [
@@ -31,7 +32,7 @@ const ReviewsSchema = new Schema(
       index: true,
     },
     guestName: { type: String, required: true },
-    apartmentTitle: { ar: String, en: String },
+    apartmentTitle: localTextField,
     rating: { type: Number, min: 1, max: 5, required: true },
     liked: [{ type: String, enum: LIKED }],
     text: { type: String, trim: true, default: "" },
