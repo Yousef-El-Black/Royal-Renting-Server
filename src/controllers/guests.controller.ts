@@ -1,8 +1,13 @@
 import { Request, Response } from "express";
 import { z } from "zod";
+import AccountDeletionsModel from "../models/accountDeletions.model";
+import ContentModel from "../models/content.model";
+import { deleteGuest } from "../utils/guestAccounts";
+import { HttpError } from "../utils/httpError";
+import { deleteUnusedImages, saveImage } from "../utils/images";
 import { toGuestResponse } from "./auth.controller";
 
-const profileBody = z
+export const profileBody = z
   .object({
     fullName: z.string().trim().min(2).max(100),
     phone: z
@@ -12,6 +17,14 @@ const profileBody = z
     nationality: z.string().trim().max(60),
     language: z.enum(["ar", "en"]),
     offersOptIn: z.boolean(),
+    notifications: z
+      .object({
+        bookingUpdates: z.boolean(),
+        checkInReminder: z.boolean(),
+        checkInGuide: z.boolean(),
+        email: z.boolean(),
+      })
+      .partial(),
   })
   .partial();
 
@@ -26,7 +39,56 @@ export const updateMyProfileController = async (
   res: Response,
 ) => {
   const guest = req.guest!;
-  guest.set(profileBody.parse(req.body));
+  const { notifications, ...profile } = profileBody.parse(req.body);
+  guest.set(profile);
+  // One switch at a time, without resetting the others.
+  for (const [name, on] of Object.entries(notifications ?? {})) {
+    guest.set(`notifications.${name}`, on);
+  }
   await guest.save();
   res.json(toGuestResponse(guest));
+};
+
+// Update My Photo Controller
+export const updateMyPhotoController = async (req: Request, res: Response) => {
+  if (!req.file) throw new HttpError(400, 'Send one photo in the "image" field');
+  const guest = req.guest!;
+  const oldPhoto = guest.photoId;
+  guest.photoId = await saveImage(req.file.buffer);
+  await guest.save();
+  if (oldPhoto) await deleteUnusedImages([oldPhoto]);
+  res.json(toGuestResponse(guest));
+};
+
+// Accept Policies Controller
+export const acceptPoliciesController = async (req: Request, res: Response) => {
+  // The version the guest has read, from the app's content.
+  const { version } = z
+    .object({ version: z.number().int().min(1) })
+    .parse(req.body);
+  const latest = (await ContentModel.findById("policies"))?.version ?? 1;
+  if (version !== latest) {
+    throw new HttpError(409, "The policies have changed. Please read them again");
+  }
+  const guest = req.guest!;
+  guest.policiesVersion = version;
+  guest.policiesAcceptedAt = new Date();
+  await guest.save();
+  res.json(toGuestResponse(guest));
+};
+
+// Delete My Account Controller
+export const deleteMyAccountController = async (
+  req: Request,
+  res: Response,
+) => {
+  const { reason } = z
+    .object({
+      reason: z.enum(["not_using", "another_account", "other"]).optional(),
+    })
+    .parse(req.body ?? {});
+  await deleteGuest(req.guest!);
+  // Counted without the person: nothing here says whose account it was.
+  if (reason) await AccountDeletionsModel.create({ reason });
+  res.json({ message: "Your account has been deleted" });
 };

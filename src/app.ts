@@ -14,7 +14,8 @@ app.use(helmet());
 
 app.use(cors());
 
-app.use(express.json());
+// The list of the app's texts is longer than the usual 100 KB.
+app.use(express.json({ limit: "1mb" }));
 
 app.use("/api", mainRouter);
 

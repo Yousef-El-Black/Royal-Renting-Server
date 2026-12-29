@@ -1,5 +1,26 @@
 import { Request, Response } from "express";
+import { z } from "zod";
 import PreferencesModel from "../models/preferences.model";
+import { HttpError } from "../utils/httpError";
+import { objectId } from "../utils/objectId";
+
+type OnboardingItem = { lang: string; visible?: boolean; sortOrder?: number };
+
+const updateBody = z
+  .object({
+    image: z.string().trim().max(2000),
+    title: z.string().trim().max(200),
+    desc: z.string().trim().max(1000),
+    visible: z.boolean(),
+    sortOrder: z.number().int().min(0),
+  })
+  .partial();
+
+const findId = (req: Request) => {
+  const id = objectId.safeParse(req.params.id);
+  if (!id.success) throw new HttpError(404, "Onboarding item not found");
+  return id.data;
+};
 
 // Create an Onboarding Preferences Controller
 export const createOnboardingPreferencesController = async (
@@ -45,11 +66,20 @@ export const getOnboardingPreferencesController = async (
   res: Response,
 ) => {
   try {
+    const { lang } = req.query;
     const preferences = await PreferencesModel.findOne();
     if (!preferences) {
       return res.status(404).json({ message: "Preferences not found" });
     }
-    res.status(200).json(preferences.onboarding);
+    if (typeof lang !== "string") {
+      return res.status(200).json(preferences.onboarding);
+    }
+    // With a language: the screens the app shows, in order.
+    res.status(200).json(
+      (preferences.onboarding as OnboardingItem[])
+        .filter((item) => item.lang === lang && item.visible !== false)
+        .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)),
+    );
   } catch (err) {
     res.status(500).json(err);
   }
@@ -78,13 +108,35 @@ export const getOnboardingPreferencesByLangController = async (
   }
 };
 
+// Update an Onboarding Preferences Controller
+export const updateOnboardingPreferencesController = async (
+  req: Request,
+  res: Response,
+) => {
+  const id = findId(req);
+  const changes = Object.entries(updateBody.parse(req.body)).map(
+    ([field, value]) => [`onboarding.$.${field}`, value],
+  );
+  const preferences = await PreferencesModel.findOneAndUpdate(
+    { "onboarding._id": id },
+    { $set: Object.fromEntries(changes) },
+    { returnDocument: "after" },
+  );
+  if (!preferences) throw new HttpError(404, "Onboarding item not found");
+  res.json(
+    (preferences.onboarding as { _id: unknown }[]).find(
+      (item) => String(item._id) === String(id),
+    ),
+  );
+};
+
 // Delete an Onboarding Preferences Controller
 export const deleteOnboardingPreferencesController = async (
   req: Request,
   res: Response,
 ) => {
+  const id = findId(req);
   try {
-    const { id } = req.params;
     const updatedPreference = await PreferencesModel.findOneAndUpdate(
       { "onboarding._id": id },
       { $pull: { onboarding: { _id: id } } },

@@ -14,7 +14,20 @@ const GuestsSchema = new Schema(
     nationality: { type: String, trim: true, default: "" },
     language: { type: String, enum: ["ar", "en"], default: "en" },
     offersOptIn: { type: Boolean, default: false },
+    // The switches in the app's notification settings.
+    notifications: {
+      bookingUpdates: { type: Boolean, default: true },
+      checkInReminder: { type: Boolean, default: true },
+      checkInGuide: { type: Boolean, default: true },
+      email: { type: Boolean, default: true },
+    },
     status: { type: String, enum: ["active", "blocked"], default: "active" },
+    // The version of the policies the guest accepted last.
+    policiesVersion: { type: Number, default: 0 },
+    policiesAcceptedAt: Date,
+    photoId: Schema.Types.ObjectId,
+    // Written by staff, never shown to the guest.
+    notes: { type: String, trim: true, default: "" },
     lastSeenAt: Date,
   },
   { timestamps: true },
