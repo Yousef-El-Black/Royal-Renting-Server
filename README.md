@@ -26,9 +26,9 @@ Copy `.env.example` to `.env` and fill it in. `.env` is ignored by Git and must 
 | `TRUST_PROXY_HOPS` | Number of proxies in front of the server, so sign-in limits see each visitor's own address | `1` |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` | Account that sends emails. Without a host, emails are printed to the console in development and refused when `NODE_ENV=production` | port `587` |
 | `EMAIL_FROM` | Sender of the emails | `Royal Rent <no-reply@localhost>` |
-| `STAFF_PASSWORD_URL` | Dashboard page where staff choose a password; `?token=` is added to it | `http://localhost:5173/set-password` |
+| `STAFF_PASSWORD_URL` | Dashboard page where staff choose a password; `?token=` is added to it | `https://royal-renting-dashboard.vercel.app/set-password` |
 
-Create the first system admin, then open the printed link to choose a password. The link opens the dashboard at `STAFF_PASSWORD_URL`, so set that first:
+Create the first system admin, then open the printed link to choose a password. The link opens the dashboard at `STAFF_PASSWORD_URL`:
 
 ```bash
 npm run create-admin -- admin@example.com "Admin name"
@@ -51,7 +51,7 @@ The API is mounted at `/api`. The root path (`/`) responds with `Hello, World!`.
 
 ## Connect the dashboard
 
-1. Set `STAFF_PASSWORD_URL` on the server to the dashboard's address followed by `/set-password`, such as `https://dashboard.example.com/set-password`. Invitations and password links open there.
+1. The published dashboard is already the default. For another one, set `STAFF_PASSWORD_URL` on the server to the dashboard's address followed by `/set-password`, such as `https://dashboard.example.com/set-password`. Invitations and password links open there.
 2. Build the dashboard with `VITE_API_URL` set to the server's address followed by `/api`, such as `https://api.example.com/api`.
 3. Open `/api/health` on the server. It answers `200` with `"database": "connected"` when the server can be used, and `503` until the database is reachable. The server keeps trying to connect.
 4. Create the first admin as above. In production, signing in needs the SMTP account, because the code arrives by email.
