@@ -104,6 +104,19 @@ const savePage = (key: ContentKey): Endpoint => ({
 
 export const contentSections: Section[] = [
   {
+    name: "Server",
+    endpoints: [
+      {
+        method: "get",
+        path: "/health",
+        title: "Check that the server works",
+        access: "public",
+        returns: "`database`: `connected`",
+        errors: { 503: "The server can't reach its database" },
+      },
+    ],
+  },
+  {
     name: "Languages",
     description:
       "The app starts with Arabic and English. Turn on more in `languages` with `PUT /api/content/manage/settings`, then add their texts next to `ar` and `en` wherever staff write a text. A text without a translation shows in English.",

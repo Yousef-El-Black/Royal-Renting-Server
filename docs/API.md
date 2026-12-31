@@ -25,6 +25,7 @@ Written by `npm run docs` from `src/docs`. Change it there, not here. The runnin
 - [Booking rules](#booking-rules)
 - [My car bookings](#my-car-bookings)
 - [Car bookings in the dashboard](#car-bookings-in-the-dashboard)
+- [Server](#server)
 - [Languages](#languages)
 - [App content](#app-content)
 - [The app's texts](#the-apps-texts)
@@ -1371,7 +1372,7 @@ GET /api/apartments/manage/65f1c0ffee0000000000a001
 Authorization: Bearer ACCESS_TOKEN
 ```
 
-**Answer:** `200`. Its full data, in every language.
+**Answer:** `200`. Its full data, in every language. With unpublished changes, `draft` has `savedBy`, `savedAt` and the `apartment` as it would be after publishing. Otherwise `draft` is `null`.
 
 **Errors**
 
@@ -1586,6 +1587,134 @@ Content-Type: application/json
 **Errors**
 
 - `400`: A field isn't valid. `errors` lists each `field` and `message`
+- `401`: Not signed in, or signed out since
+- `403`: The account doesn't have this permission
+- `404`: Not found
+
+### Save changes without publishing
+
+`PUT /api/apartments/:id/draft`
+
+**Who can call it:** Staff with `listings:edit`.
+
+Takes the same fields as changing an apartment, and replaces the last draft. Guests keep seeing the published version. Only the fields that differ from it are kept.
+
+**In the path**
+
+- `id`: The `_id` of the item
+
+**Body**
+
+| Field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `longitude` | number |  | -180 to 180 |
+| `latitude` | number |  | -90 to 90 |
+| `area` | number |  | Size in m². Up to 10000 |
+| `areaId` | id |  | The neighbourhood, from `GET /api/areas/manage` |
+| `guestCapacity` | whole number |  | 1 to 50 |
+| `baths` | whole number |  | 0 to 50 |
+| `bedrooms` | whole number |  | 0 to 50 |
+| `price` | whole number |  | Whole EGP for a normal night. Up to 10000000 |
+| `weekendPrice` | whole number or null |  | Whole EGP. `null` means the normal price |
+| `weekendNights` | list of whole number |  | Counted from Sunday = 0, so `[5, 6]` is Friday and Saturday. Up to 7 items |
+| `minStay` | whole number |  | 1 to 90 |
+| `seasonalPrices` | list of object |  | `from` and `to` are both included. Seasons can't overlap. Up to 50 items |
+| `seasonalPrices[].name` | text | yes | 1 to 100 characters |
+| `seasonalPrices[].from` | text | yes | A day in Cairo, such as 2026-12-24 |
+| `seasonalPrices[].to` | text | yes | A day in Cairo, such as 2026-12-24 |
+| `seasonalPrices[].price` | whole number | yes | Up to 10000000 |
+| `seasonalPrices[].weekendPrice` | whole number or null |  |  |
+| `photos` | list of object |  | In order; the first is the cover. Upload each with `POST /api/images` first. Up to 60 items |
+| `photos[].imageId` | id | yes |  |
+| `photos[].room` | `living_room`, `bedroom`, `kitchen`, `bathroom`, `other` |  | `other` when left out |
+| `photos[].caption` | text in each language, as in `{ "ar", "en", "fr" }` |  | Up to 200 characters |
+| `amenityIds` | list of id |  | From `GET /api/amenities/manage`. Up to 200 items |
+| `details` | object or list of object |  | A list with one item for each language. One object without `lang` is saved in the language of `X-Locale`. The first one needs an `address` |
+| `details.lang` | text |  | A two-letter language code, such as ar, en or fr |
+| `details.title` | text |  | Up to 150 characters |
+| `details.about` | text |  | Up to 5000 characters |
+| `details.address` | text |  | 1 to 500 characters |
+| `details.rules` | list of text |  | Up to 50 items |
+| `checkInGuide` | object |  | Its times win over the general rules. `null` follows the rules again |
+| `checkInGuide.enabled` | `true` or `false` |  |  |
+| `checkInGuide.wifiName` | text |  | Up to 100 characters |
+| `checkInGuide.wifiPassword` | text |  | Up to 100 characters |
+| `checkInGuide.checkInTime` | text or null |  | A time of day in Cairo, such as 14:00 |
+| `checkInGuide.checkOutTime` | text or null |  | A time of day in Cairo, such as 14:00 |
+| `checkInGuide.sendHoursBefore` | whole number or null |  |  |
+| `visible` | `true` or `false` |  |  |
+| `featured` | `true` or `false` |  |  |
+| `guestFavourite` | `true` or `false` |  |  |
+| `bookingsPaused` | `true` or `false` |  | Shows the apartment but takes no bookings |
+
+**Example**
+
+```http
+PUT /api/apartments/65f1c0ffee0000000000a001/draft
+Authorization: Bearer ACCESS_TOKEN
+Content-Type: application/json
+
+{
+  "price": 4100
+}
+```
+
+**Answer:** `200`. `message` and `draft`, which is `null` when nothing differs.
+
+**Errors**
+
+- `400`: A field isn't valid. `errors` lists each `field` and `message`
+- `401`: Not signed in, or signed out since
+- `403`: The account doesn't have this permission
+- `404`: Not found
+
+### Publish the draft
+
+`POST /api/apartments/:id/draft/publish`
+
+**Who can call it:** Staff with `listings:edit`.
+
+**In the path**
+
+- `id`: The `_id` of the item
+
+**Example**
+
+```http
+POST /api/apartments/65f1c0ffee0000000000a001/draft/publish
+Authorization: Bearer ACCESS_TOKEN
+```
+
+**Answer:** `200`. `message` and `apartment`.
+
+**Errors**
+
+- `400`: An area, amenity or photo in it was deleted meanwhile
+- `401`: Not signed in, or signed out since
+- `403`: The account doesn't have this permission
+- `404`: There is no draft
+
+### Discard the draft
+
+`DELETE /api/apartments/:id/draft`
+
+**Who can call it:** Staff with `listings:edit`.
+
+**In the path**
+
+- `id`: The `_id` of the item
+
+**Example**
+
+```http
+DELETE /api/apartments/65f1c0ffee0000000000a001/draft
+Authorization: Bearer ACCESS_TOKEN
+```
+
+**Answer:** `200`. `message`.
+
+**Errors**
+
 - `401`: Not signed in, or signed out since
 - `403`: The account doesn't have this permission
 - `404`: Not found
@@ -3200,7 +3329,7 @@ GET /api/bookings/manage?tab=confirmed&q=RR-10001&page=1
 Authorization: Bearer ACCESS_TOKEN
 ```
 
-**Answer:** `200`. `total`, `page`, `pages` and `bookings`.
+**Answer:** `200`. `total`, `page`, `pages` and `bookings`. `idStatus` is `not_uploaded`, `pending`, `accepted` or `declined`, and `null` when the guest has no account.
 
 **Errors**
 
@@ -4325,6 +4454,26 @@ Content-Type: application/json
 - `403`: The account doesn't have this permission
 - `404`: Not found
 - `409`: There is no open request
+
+## Server
+
+### Check that the server works
+
+`GET /api/health`
+
+**Who can call it:** Anyone, without signing in.
+
+**Example**
+
+```http
+GET /api/health
+```
+
+**Answer:** `200`. `database`: `connected`.
+
+**Errors**
+
+- `503`: The server can't reach its database
 
 ## Languages
 

@@ -62,7 +62,9 @@ export const deleteUnusedImages = async (ids: Types.ObjectId[]) => {
   for (const id of ids) {
     const used =
       content.includes(String(id)) ||
-      (await ApartmentsModel.exists({ "photos.imageId": id })) ||
+      (await ApartmentsModel.exists({
+        $or: [{ "photos.imageId": id }, { "draft.changes.photos.imageId": id }],
+      })) ||
       (await CarsModel.exists({ photoIds: id })) ||
       (await ReviewsModel.exists({ photoIds: id })) ||
       (await GuestsModel.exists({ photoId: id })) ||

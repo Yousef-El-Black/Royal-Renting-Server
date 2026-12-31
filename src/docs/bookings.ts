@@ -231,7 +231,8 @@ export const bookingSections: Section[] = [
           q: "Text to search for",
         },
         example: { tab: "confirmed", q: "RR-10001", page: 1 },
-        returns: "`total`, `page`, `pages` and `bookings`",
+        returns:
+          "`total`, `page`, `pages` and `bookings`. `idStatus` is `not_uploaded`, `pending`, `accepted` or `declined`, and `null` when the guest has no account",
       },
       {
         method: "post",

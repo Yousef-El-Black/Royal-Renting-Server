@@ -56,7 +56,7 @@ export const sendSignInCode = async (
   await sendEmail(to, fill(subject[used], values), fill(body[used], values));
 };
 
-const passwordLink = (token: string) => {
+export const passwordLink = (token: string) => {
   const url = new URL(config.staffPasswordUrl);
   url.searchParams.set("token", token);
   return url.toString();

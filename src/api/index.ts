@@ -22,12 +22,15 @@ import reportsRouter from "./routes/reports.routes";
 import reviewsRouter from "./routes/reviews.routes";
 import staffRouter from "./routes/staff.routes";
 import { readLanguage } from "../middleware/language";
+import healthRouter from "./routes/health.routes";
 import docsRouter from "./routes/docs.routes";
 import languagesRouter from "./routes/languages.routes";
 
 const mainRouter: IRouter = Router();
 
 mainRouter.use("/docs", docsRouter);
+
+mainRouter.use("/health", healthRouter);
 
 mainRouter.use(readLanguage);
 

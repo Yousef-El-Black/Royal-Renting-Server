@@ -87,4 +87,7 @@ export const toGuestView = async (req: Request, apartments: Apartment[]) => {
 export const toStaffView = (req: Request, apartment: Apartment) => ({
   ...apartment.toObject(),
   photos: photosWithUrls(req, apartment),
+  draft: apartment.draft
+    ? { savedBy: apartment.draft.savedBy, savedAt: apartment.draft.savedAt }
+    : null,
 });

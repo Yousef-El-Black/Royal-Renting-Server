@@ -28,7 +28,7 @@ Copy `.env.example` to `.env` and fill it in. `.env` is ignored by Git and must 
 | `EMAIL_FROM` | Sender of the emails | `Royal Rent <no-reply@localhost>` |
 | `STAFF_PASSWORD_URL` | Dashboard page where staff choose a password; `?token=` is added to it | `http://localhost:5173/set-password` |
 
-Create the first system admin, then follow the printed instructions to choose a password:
+Create the first system admin, then open the printed link to choose a password. The link opens the dashboard at `STAFF_PASSWORD_URL`, so set that first:
 
 ```bash
 npm run create-admin -- admin@example.com "Admin name"
@@ -48,6 +48,15 @@ npm run start
 ```
 
 The API is mounted at `/api`. The root path (`/`) responds with `Hello, World!`.
+
+## Connect the dashboard
+
+1. Set `STAFF_PASSWORD_URL` on the server to the dashboard's address followed by `/set-password`, such as `https://dashboard.example.com/set-password`. Invitations and password links open there.
+2. Build the dashboard with `VITE_API_URL` set to the server's address followed by `/api`, such as `https://api.example.com/api`.
+3. Open `/api/health` on the server. It answers `200` with `"database": "connected"` when the server can be used, and `503` until the database is reachable. The server keeps trying to connect.
+4. Create the first admin as above. In production, signing in needs the SMTP account, because the code arrives by email.
+
+When a setting is missing in production, the server's log says so at startup.
 
 ## Calling the API from a client
 
@@ -82,6 +91,7 @@ Automatic messages are written in the language that the guest saved, or wholly i
 | Method | Endpoint | Description |
 | --- | --- | --- |
 | `GET` | `/` | Root greeting (`Hello, World!`) |
+| `GET` | `/api/health` | Whether the server reaches its database |
 | `POST` | `/api/auth/guest/code` | Email a 4-digit code to a guest |
 | `POST` | `/api/auth/guest/verify` | Sign a guest in with the code |
 | `POST` | `/api/auth/staff/login` | Check a staff password and email a 6-digit code |
@@ -108,6 +118,8 @@ Automatic messages are written in the language that the guest saved, or wholly i
 | `GET` | `/api/apartments/:id/availability?from=&to=` | Nights that are taken, for the date picker |
 | `GET` | `/api/apartments/manage`, `/api/apartments/manage/:id` | `listings:edit`: full data, including hidden apartments |
 | `PUT` | `/api/apartments/order` | `listings:edit`: save the order in the app (`{ "ids": [] }`) |
+| `PUT`, `DELETE` | `/api/apartments/:id/draft` | `listings:edit`: save changes without publishing, or discard them |
+| `POST` | `/api/apartments/:id/draft/publish` | `listings:edit`: publish the draft |
 | `GET` | `/api/areas`, `/api/amenities` | Lists for the app's search and filters |
 | `GET` | `/api/areas/manage`, `/api/amenities/manage` | `listings:edit`: full lists, including hidden items |
 | `POST`, `PUT`, `DELETE` | `/api/areas`, `/api/amenities` | `listings:edit`: manage the lists |
@@ -266,6 +278,7 @@ Content-Type: application/json
 - Upload photos first with `POST /api/images`. The first photo is the cover, `room` is `living_room`, `bedroom`, `kitchen`, `bathroom` or `other`.
 - `weekendNights` counts from Sunday = 0, so `[5, 6]` is Friday and Saturday. Seasonal dates include the first and last night, and seasons can't overlap.
 - `PUT /api/apartments/:id` accepts the same fields and changes only those that are sent. Lists such as `photos` are replaced as a whole.
+- `PUT /api/apartments/:id/draft` accepts the same fields without publishing them. `POST /api/apartments/:id/draft/publish` publishes the draft, and `DELETE /api/apartments/:id/draft` discards it. `GET /api/apartments/manage/:id` returns it in `draft`.
 
 ### Search
 

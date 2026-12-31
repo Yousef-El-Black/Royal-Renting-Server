@@ -24,3 +24,15 @@ export const config = {
   staffPasswordUrl:
     process.env.STAFF_PASSWORD_URL || "http://localhost:5173/set-password",
 };
+
+// A missing setting only shows later, as a failed sign-in or a broken link.
+export const warnAboutSettings = () => {
+  if (!config.isProduction) return;
+  if (!process.env.DB_URI) console.warn("DB_URI is not set");
+  if (!config.smtp.host) {
+    console.warn("SMTP_HOST is not set, so nobody can receive a sign-in code");
+  }
+  if (!process.env.STAFF_PASSWORD_URL) {
+    console.warn("STAFF_PASSWORD_URL is not set, so password links won't open");
+  }
+};
