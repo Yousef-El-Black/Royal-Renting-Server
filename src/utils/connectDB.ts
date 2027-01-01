@@ -9,6 +9,7 @@ export const connectDB = async (): Promise<void> => {
     console.log("MySQL connected successfully");
   } catch (err) {
     console.error("Error connecting to MySQL, trying again soon:", err);
-    setTimeout(connectDB, RETRY_MS);
+    await new Promise((resolve) => setTimeout(resolve, RETRY_MS));
+    return connectDB();
   }
 };
