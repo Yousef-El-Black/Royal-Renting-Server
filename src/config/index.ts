@@ -10,7 +10,11 @@ export const config = {
   port: process.env.PORT || 3000,
   // MySQL or MariaDB. Hostinger fills these in when it creates the database.
   database: {
-    host: process.env.DB_HOST || "127.0.0.1",
+    // "localhost" can mean an IPv6 address, which Hostinger's MySQL refuses.
+    host: (process.env.DB_HOST || "127.0.0.1").replace(
+      /^localhost$/,
+      "127.0.0.1",
+    ),
     port: Number(process.env.DB_PORT) || 3306,
     database: process.env.DB_NAME || "royal_renting",
     user: process.env.DB_USER || "root",
