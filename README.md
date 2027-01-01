@@ -27,6 +27,7 @@ Copy `.env.example` to `.env` and fill it in. `.env` is ignored by Git and must 
 | `TRUST_PROXY_HOPS` | Number of proxies in front of the server, so sign-in limits see each visitor's own address | `1` |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` | Account that sends emails. Without a host, emails are printed to the console in development and refused when `NODE_ENV=production` | port `587` |
 | `EMAIL_FROM` | Sender of the emails | `Royal Rent <no-reply@localhost>` |
+| `ADMIN_EMAIL`, `ADMIN_NAME` | First system admin. While there is no active one, the server emails this person a link to choose a password when it starts. Needs the SMTP account. Ignored once an admin has joined | none, `System admin` |
 | `STAFF_PASSWORD_URL` | Dashboard page where staff choose a password; `?token=` is added to it | `https://royal-renting-dashboard.vercel.app/set-password` |
 
 Create the first system admin, then open the printed link to choose a password. The link opens the dashboard at `STAFF_PASSWORD_URL`:
@@ -34,6 +35,8 @@ Create the first system admin, then open the printed link to choose a password. 
 ```bash
 npm run create-admin -- admin@example.com "Admin name"
 ```
+
+Without a command line on the hosting, set `ADMIN_EMAIL`, `ADMIN_NAME` and the SMTP account instead, then restart the server. The link arrives by email. If it expires or the email fails, restart the server to get a new one.
 
 Start the development server:
 

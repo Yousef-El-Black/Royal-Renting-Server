@@ -32,6 +32,11 @@ export const config = {
     pass: process.env.SMTP_PASS || "",
   },
   emailFrom: process.env.EMAIL_FROM || "Royal Rent <no-reply@localhost>",
+  // Invited by email when the server starts, while there is no admin yet.
+  firstAdmin: {
+    email: (process.env.ADMIN_EMAIL || "").trim().toLowerCase(),
+    name: (process.env.ADMIN_NAME || "").trim().slice(0, 100) || "System admin",
+  },
   // The published dashboard, unless the environment names another one.
   staffPasswordUrl:
     process.env.STAFF_PASSWORD_URL ||

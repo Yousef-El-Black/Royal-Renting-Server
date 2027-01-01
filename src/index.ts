@@ -1,11 +1,12 @@
 import app from "./app";
 import { config, warnAboutSettings } from "./config";
 import { connectDB } from "./utils/connectDB";
+import { inviteFirstAdmin } from "./utils/firstAdmin";
 import { startNotifications } from "./utils/dueNotifications";
 
 warnAboutSettings();
 
-connectDB();
+connectDB().then(inviteFirstAdmin);
 
 startNotifications();
 
