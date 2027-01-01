@@ -92,6 +92,35 @@ const applyInput = (
 const photoIds = (apartment: Apartment) =>
   apartment.photos.map((photo) => photo.imageId as Types.ObjectId);
 
+const draftInput = (apartment: Apartment) =>
+  (apartment.draft?.changes ?? {}) as ApartmentInput;
+
+const draftPhotoIds = (apartment: Apartment) =>
+  (draftInput(apartment).photos ?? []).map(({ imageId }) => imageId);
+
+// The apartment as it would be after publishing. It is never saved.
+const withChanges = (
+  apartment: Apartment,
+  input: ApartmentInput,
+  locale: string,
+): Apartment => {
+  const copy = ApartmentsModel.hydrate(apartment.toObject());
+  applyInput(copy, input, locale);
+  return copy;
+};
+
+// Ignores the order of the fields, empty ones, and the database's own ids.
+const comparable = (value: unknown) =>
+  JSON.stringify(value ?? null, (_key, item) =>
+    item && typeof item === "object" && !Array.isArray(item)
+      ? Object.fromEntries(
+          Object.entries(item)
+            .filter(([name, inner]) => name !== "_id" && inner != null)
+            .sort(([a], [b]) => a.localeCompare(b)),
+        )
+      : item,
+  );
+
 // Create an Apartment Controller
 export const createApartmentController = async (
   req: Request,
@@ -256,7 +285,21 @@ export const manageApartmentController = async (
   req: Request,
   res: Response,
 ) => {
-  res.json(toStaffView(req, await findApartment(req.params.id)));
+  const apartment = await findApartment(req.params.id);
+  const view = toStaffView(req, apartment);
+  if (!view.draft) {
+    res.json(view);
+    return;
+  }
+  const edited = withChanges(
+    apartment,
+    draftInput(apartment),
+    headerLanguage(req),
+  );
+  res.json({
+    ...view,
+    draft: { ...view.draft, apartment: toStaffView(req, edited) },
+  });
 };
 
 export const orderApartmentsBody = z.object({ ids: z.array(objectId).min(1) });
@@ -294,6 +337,72 @@ export const updateApartmentController = async (
   });
 };
 
+// Save Apartment Draft Controller
+export const saveApartmentDraftController = async (
+  req: Request,
+  res: Response,
+) => {
+  const input = updateApartmentBody.parse(req.body);
+  const apartment = await findApartment(req.params.id);
+  await checkReferences(input);
+  const oldPhotos = draftPhotoIds(apartment);
+  const edited = withChanges(apartment, input, headerLanguage(req));
+  // Unchanged fields stay out, so publishing doesn't undo what others change
+  // in the meantime, such as hiding the apartment from the list.
+  const changes: Record<string, unknown> = {};
+  for (const key of Object.keys(input) as (keyof ApartmentInput)[]) {
+    if (comparable(edited.get(key)) === comparable(apartment.get(key))) {
+      continue;
+    }
+    // Saved with its languages, as the header can differ when publishing.
+    changes[key] =
+      key === "details" ? edited.toObject().details : input[key];
+  }
+  apartment.draft = Object.keys(changes).length
+    ? { changes, savedBy: req.staff!.name, savedAt: new Date() }
+    : undefined;
+  await apartment.save({ timestamps: false });
+  await deleteUnusedImages(oldPhotos);
+  res.json({
+    message: "Draft saved",
+    draft: toStaffView(req, apartment).draft,
+  });
+};
+
+// Publish Apartment Draft Controller
+export const publishApartmentDraftController = async (
+  req: Request,
+  res: Response,
+) => {
+  const apartment = await findApartment(req.params.id);
+  if (!apartment.draft) throw new HttpError(404, "There is no draft to publish");
+  const input = draftInput(apartment);
+  // An amenity or area can be deleted after the draft was saved.
+  await checkReferences(input);
+  const oldPhotos = photoIds(apartment);
+  applyInput(apartment, input, headerLanguage(req));
+  apartment.draft = undefined;
+  await apartment.save();
+  await deleteUnusedImages(oldPhotos);
+  res.json({
+    message: "Apartment updated successfully",
+    apartment: toStaffView(req, apartment),
+  });
+};
+
+// Discard Apartment Draft Controller
+export const discardApartmentDraftController = async (
+  req: Request,
+  res: Response,
+) => {
+  const apartment = await findApartment(req.params.id);
+  const oldPhotos = draftPhotoIds(apartment);
+  apartment.draft = undefined;
+  await apartment.save({ timestamps: false });
+  await deleteUnusedImages(oldPhotos);
+  res.json({ message: "Draft discarded" });
+};
+
 // Delete Apartment Controller
 export const deleteApartmentController = async (
   req: Request,
@@ -315,6 +424,9 @@ export const deleteApartmentController = async (
   await FavoritesModel.deleteMany({ apartmentId: apartment._id });
   await BlocksModel.deleteMany({ apartmentId: apartment._id });
   await NightsModel.deleteMany({ apartmentId: apartment._id });
-  await deleteUnusedImages(photoIds(apartment));
+  await deleteUnusedImages([
+    ...photoIds(apartment),
+    ...draftPhotoIds(apartment),
+  ]);
   res.json({ message: "Apartment deleted successfully" });
 };

@@ -112,7 +112,18 @@ export const toBookingList = async (
   bookings: Booking[],
   forStaff = false,
 ) => {
-  const { apartments, changes } = await loadRelated(bookings);
+  const [{ apartments, changes }, documents] = await Promise.all([
+    loadRelated(bookings),
+    forStaff
+      ? IdDocumentsModel.find(
+          { guestId: { $in: bookings.flatMap((b) => b.guestId ?? []) } },
+          { guestId: 1, status: 1 },
+        )
+      : [],
+  ]);
+  const idStatuses = new Map(
+    documents.map(({ guestId, status }) => [String(guestId), status] as const),
+  );
   return bookings.map((booking) => ({
     ...summary(
       req,
@@ -125,6 +136,10 @@ export const toBookingList = async (
       guestId: booking.guestId ?? null,
       guestName: booking.guestName,
       guestPhone: booking.guestPhone,
+      // Guests without an account can't upload an ID.
+      idStatus: booking.guestId
+        ? (idStatuses.get(String(booking.guestId)) ?? "not_uploaded")
+        : null,
     }),
   }));
 };

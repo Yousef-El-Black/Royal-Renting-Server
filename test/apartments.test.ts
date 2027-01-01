@@ -168,6 +168,60 @@ describe("Apartments", () => {
     });
   });
 
+  it("keeps a draft away from guests until it is published", async () => {
+    const { _id } = await create({ checkInGuide: { wifiName: "Olive" } });
+    const path = `/api/apartments/${_id}`;
+    const manage = async () =>
+      (await api.get(`/api/apartments/manage/${_id}`).set(auth())).body;
+    expect((await manage()).draft).toBeNull();
+
+    // The dashboard sends the whole form, also what didn't change.
+    const form = {
+      ...base,
+      details: [{ lang: "en", ...base.details, title: "Olive Garden" }],
+      weekendPrice: null,
+      visible: true,
+      checkInGuide: { enabled: true, wifiName: "Olive", checkInTime: null },
+    };
+    const saved = await api.put(`${path}/draft`).set(auth()).send(form);
+    expect(saved.body.draft).toMatchObject({ savedBy: "Mai" });
+    expect((await api.get(path)).body.title).toBe("Olive Suite");
+    expect(JSON.stringify((await api.get(path)).body)).not.toContain("Garden");
+    const { draft, details } = await manage();
+    expect(details[0].title).toBe("Olive Suite");
+    expect(draft.apartment.details[0]).toMatchObject({
+      title: "Olive Garden",
+      address: base.details.address,
+    });
+
+    // Hidden from the list after the draft was saved.
+    await api.put(path).set(auth()).send({ visible: false }).expect(200);
+    const published = await api.post(`${path}/draft/publish`).set(auth());
+    expect(published.body.apartment).toMatchObject({
+      visible: false,
+      draft: null,
+      details: [{ title: "Olive Garden" }],
+    });
+    expect((await api.post(`${path}/draft/publish`).set(auth())).status).toBe(
+      404,
+    );
+  });
+
+  it("keeps no draft when nothing differs, and discards one", async () => {
+    const { _id } = await create();
+    const path = `/api/apartments/${_id}/draft`;
+    const same = await api
+      .put(path)
+      .set(auth())
+      .send({ price: base.price, seasonalPrices: [], weekendPrice: null });
+    expect(same.body.draft).toBeNull();
+    await api.put(path).set(auth()).send({ price: 5000 }).expect(200);
+    await api.delete(path).set(auth()).expect(200);
+    const after = await api.get(`/api/apartments/manage/${_id}`).set(auth());
+    expect(after.body).toMatchObject({ price: base.price, draft: null });
+    expect((await api.put(path).send({ price: 1 })).status).toBe(401);
+  });
+
   it("hides an apartment from guests but not from staff", async () => {
     const { _id } = await create({ visible: false });
     await create(named("Lotus Apartment"));
@@ -393,6 +447,31 @@ describe("Photos", () => {
 
     await api.delete(`/api/apartments/${_id}`).set(auth());
     expect((await api.get(imagePath(second.imageId))).status).toBe(404);
+  });
+
+  it("keeps the photos of a draft until it is published or discarded", async () => {
+    const [live, added] = [await uploadPhoto(), await uploadPhoto()];
+    const { _id } = await create({ photos: [{ imageId: live.imageId }] });
+    const draft = `/api/apartments/${_id}/draft`;
+    const photos = [{ imageId: added.imageId }];
+    const status = async (id: string) => (await api.get(imagePath(id))).status;
+
+    await api.put(draft).set(auth()).send({ photos }).expect(200);
+    expect(await status(live.imageId)).toBe(200);
+    await api.put(draft).set(auth()).send({ photos }).expect(200);
+    expect(await status(added.imageId)).toBe(200);
+    await api.post(`${draft}/publish`).set(auth()).expect(200);
+    expect(await status(live.imageId)).toBe(404);
+    expect(await status(added.imageId)).toBe(200);
+
+    const unused = await uploadPhoto();
+    await api
+      .put(draft)
+      .set(auth())
+      .send({ photos: [{ imageId: unused.imageId }] });
+    await api.delete(draft).set(auth()).expect(200);
+    expect(await status(unused.imageId)).toBe(404);
+    expect(await status(added.imageId)).toBe(200);
   });
 
   it("refuses files that aren't photos, large files and unknown photos", async () => {

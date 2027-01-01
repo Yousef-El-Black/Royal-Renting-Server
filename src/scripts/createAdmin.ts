@@ -2,6 +2,7 @@ import mongoose from "mongoose";
 import { z } from "zod";
 import { config } from "../config";
 import StaffModel from "../models/staff.model";
+import { passwordLink } from "../utils/email";
 import {
   INVITE_TTL_SECONDS,
   createPasswordToken,
@@ -21,9 +22,8 @@ const main = async () => {
     { upsert: true, returnDocument: "after" },
   );
   const token = await createPasswordToken(staff, INVITE_TTL_SECONDS);
-  console.log(`Admin ${email} is ready. Choose a password within 7 days with:`);
-  console.log("POST /api/auth/staff/set-password");
-  console.log(JSON.stringify({ token, password: "<your password>" }));
+  console.log(`Admin ${email} is ready. Choose a password within 7 days here:`);
+  console.log(passwordLink(token));
 };
 
 main()

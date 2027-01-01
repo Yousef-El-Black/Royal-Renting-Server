@@ -279,6 +279,26 @@ describe("ID documents", () => {
 });
 
 describe("Guest accounts", () => {
+  it("shows the ID status in the list of bookings", async () => {
+    await stay(5, 7);
+    await stay(5, 6, "mona");
+    await stay(8, 9, "ahmed", { guestId: undefined, guestName: "walk-in" });
+    await uploadId();
+    const { bookings } = (await get("manager", "/bookings/manage")).body;
+    expect(
+      bookings.map((b: { guestName: string; idStatus: string }) => [
+        b.guestName,
+        b.idStatus,
+      ]),
+    ).toEqual([
+      ["walk-in", null],
+      ["mona", "not_uploaded"],
+      ["ahmed", "pending"],
+    ]);
+    const own = (await get("ahmed", "/bookings?tab=upcoming")).body;
+    expect(JSON.stringify(own)).not.toContain("idStatus");
+  });
+
   it("lists guests with their bookings and payments", async () => {
     await stay(-9, -6);
     await stay(5, 7);

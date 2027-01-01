@@ -80,6 +80,19 @@ const ApartmentsSchema = new Schema(
     // Kept up to date by the reviews feature.
     ratingAverage: { type: Number, default: 0 },
     ratingCount: { type: Number, default: 0 },
+
+    // Changes that staff saved without publishing. Guests never see them.
+    draft: {
+      type: new Schema(
+        {
+          // Only the fields that differ from the published apartment.
+          changes: { type: Schema.Types.Mixed, required: true },
+          savedBy: { type: String, required: true },
+          savedAt: { type: Date, required: true },
+        },
+        { _id: false, minimize: false },
+      ),
+    },
   },
   { timestamps: true },
 );

@@ -21,6 +21,17 @@ export const config = {
     pass: process.env.SMTP_PASS || "",
   },
   emailFrom: process.env.EMAIL_FROM || "Royal Rent <no-reply@localhost>",
+  // The published dashboard, unless the environment names another one.
   staffPasswordUrl:
-    process.env.STAFF_PASSWORD_URL || "http://localhost:5173/set-password",
+    process.env.STAFF_PASSWORD_URL ||
+    "https://royal-renting-dashboard.vercel.app/set-password",
+};
+
+// A missing setting only shows later, as a failed sign-in or a broken link.
+export const warnAboutSettings = () => {
+  if (!config.isProduction) return;
+  if (!process.env.DB_URI) console.warn("DB_URI is not set");
+  if (!config.smtp.host) {
+    console.warn("SMTP_HOST is not set, so nobody can receive a sign-in code");
+  }
 };

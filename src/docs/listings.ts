@@ -218,7 +218,8 @@ export const listingSections: Section[] = [
         path: "/apartments/manage/:id",
         title: "One apartment for the dashboard",
         access: edit,
-        returns: "Its full data, in every language",
+        returns:
+          "Its full data, in every language. With unpublished changes, `draft` has `savedBy`, `savedAt` and the `apartment` as it would be after publishing. Otherwise `draft` is `null`",
       },
       {
         method: "post",
@@ -286,6 +287,36 @@ export const listingSections: Section[] = [
           details: [{ lang: "fr", title: "Suite Olive" }],
         },
         returns: "`message` and `apartment`",
+      },
+      {
+        method: "put",
+        path: "/apartments/:id/draft",
+        title: "Save changes without publishing",
+        access: edit,
+        description:
+          "Takes the same fields as changing an apartment, and replaces the last draft. Guests keep seeing the published version. Only the fields that differ from it are kept.",
+        body: updateApartmentBody,
+        fields: apartmentFields,
+        example: { price: 4100 },
+        returns: "`message` and `draft`, which is `null` when nothing differs",
+      },
+      {
+        method: "post",
+        path: "/apartments/:id/draft/publish",
+        title: "Publish the draft",
+        access: edit,
+        returns: "`message` and `apartment`",
+        errors: {
+          400: "An area, amenity or photo in it was deleted meanwhile",
+          404: "There is no draft",
+        },
+      },
+      {
+        method: "delete",
+        path: "/apartments/:id/draft",
+        title: "Discard the draft",
+        access: edit,
+        returns: "`message`",
       },
       {
         method: "put",

@@ -4,12 +4,15 @@ import {
   getApartmentByIdController,
   getAvailabilityController,
   deleteApartmentController,
+  discardApartmentDraftController,
   createApartmentController,
   getApartmentsByPageController,
   manageApartmentController,
   manageApartmentsController,
   orderApartmentsController,
+  publishApartmentDraftController,
   quoteApartmentController,
+  saveApartmentDraftController,
   searchApartmentsController,
   updateApartmentController,
 } from "../../controllers/apartments.controller";
@@ -47,5 +50,15 @@ apartmentsRouter.get("/:id/reviews", getApartmentReviewsController);
 apartmentsRouter.delete("/:id", canEdit, deleteApartmentController);
 
 apartmentsRouter.put("/:id", canEdit, updateApartmentController);
+
+apartmentsRouter.put("/:id/draft", canEdit, saveApartmentDraftController);
+
+apartmentsRouter.post(
+  "/:id/draft/publish",
+  canEdit,
+  publishApartmentDraftController,
+);
+
+apartmentsRouter.delete("/:id/draft", canEdit, discardApartmentDraftController);
 
 export default apartmentsRouter;
