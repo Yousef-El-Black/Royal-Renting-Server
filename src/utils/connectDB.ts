@@ -1,5 +1,4 @@
 import { updateTables } from "../db";
-import { deleteMongo } from "./mongoImport";
 
 const RETRY_MS = 5000;
 
@@ -11,9 +10,5 @@ export const connectDB = async (): Promise<void> => {
   } catch (err) {
     console.error("Error connecting to MySQL, trying again soon:", err);
     setTimeout(connectDB, RETRY_MS);
-    return;
   }
-  await deleteMongo().catch((err) =>
-    console.error("Failed to delete the old MongoDB database:", err),
-  );
 };

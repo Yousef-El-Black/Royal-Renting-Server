@@ -22,7 +22,6 @@ Copy `.env.example` to `.env` and fill it in. `.env` is ignored by Git and must 
 | `PORT` | HTTP port for the API | `3000` |
 | `DB_HOST`, `DB_PORT` | Address of the MySQL server. Hostinger fills in all the `DB_` variables when it creates the database | `127.0.0.1`, `3306` |
 | `DB_NAME`, `DB_USER`, `DB_PASSWORD` | The database and the account that uses it. The account must be allowed to create and change tables | `royal_renting`, `root`, none |
-| `DB_URI` | Only to move from an older version: the address of its MongoDB database. See [Database](#database) | none |
 | `JWT_SECRET` | Long random secret that signs sessions. **Required**, the server doesn't start without it | none |
 | `DATA_ENCRYPTION_KEY` | Long random secret that encrypts ID photos. Keep a copy: the photos can't be opened without it. Until it is set, guests can't upload an ID and the check-in guide doesn't wait for one | none |
 | `TRUST_PROXY_HOPS` | Number of proxies in front of the server, so sign-in limits see each visitor's own address | `1` |
@@ -60,8 +59,6 @@ After changing a table in `src/models`, write the file that updates it, and comm
 ```bash
 npm run migration -- --name what_changed
 ```
-
-Older versions used MongoDB. If `DB_URI` is still set, the server copies everything from that database into MySQL once, the first time it starts, and says in the log how much it copied. It never changes the old database. After that, `DB_URI` can be removed.
 
 ## Connect the dashboard
 
