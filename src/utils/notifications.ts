@@ -1,33 +1,41 @@
-import { Types } from "mongoose";
+import { asc, lte } from "drizzle-orm";
 import { MessageKey } from "../config/messages";
-import ApartmentsModel from "../models/apartments.model";
+import {
+  change,
+  create,
+  exists,
+  findById,
+  isDuplicate,
+  update,
+} from "../db/queries";
+import ApartmentsTable from "../models/apartments.model";
 import { Booking } from "../models/bookings.model";
 import { CarBooking } from "../models/carBookings.model";
-import GuestsModel, { Guest } from "../models/guests.model";
-import NotificationsModel, {
-  Notification,
-  OPENS,
+import GuestsTable, { Guest } from "../models/guests.model";
+import NotificationsTable, {
+  NewNotification,
+  Opens,
 } from "../models/notifications.model";
 import { sendEmail } from "./email";
 import { formatClock, formatDay, formatMoment } from "./format";
 import { Language, LocalText, commonLanguage, pickText } from "./locale";
+import { isId } from "./objectId";
 import { Values, fill, getMessage } from "./messageTemplates";
 
-type Opens = { screen: (typeof OPENS)[number]; id?: string };
 type Recipient = {
-  guestId?: Types.ObjectId | null;
+  guestId?: string | null;
   name: string;
   email: string;
 };
 
 const MAX_EMAIL_ATTEMPTS = 5;
 
-const save = async (notification: Partial<Notification>) => {
+const save = async (notification: NewNotification) => {
   try {
-    await NotificationsModel.create(notification);
+    await create(NotificationsTable, notification);
   } catch (err) {
     // Already sent for this event.
-    if ((err as { code?: number }).code !== 11000) throw err;
+    if (!isDuplicate(err)) throw err;
   }
 };
 
@@ -40,9 +48,9 @@ const notify = async (
   values: (language: Language) => Values,
   opens: Opens,
 ) => {
-  if (await NotificationsModel.exists({ eventId })) return;
+  if (await exists(NotificationsTable, { eventId })) return;
   const guest = recipient.guestId
-    ? await GuestsModel.findById(recipient.guestId)
+    ? await findById(GuestsTable, recipient.guestId)
     : null;
   if (recipient.guestId && !guest) return;
   const message = await getMessage(key);
@@ -76,17 +84,14 @@ const notify = async (
     body,
     opens,
     inApp,
-    email: byEmail
-      ? {
-          to,
-          subject,
-          body: text,
-          status: "waiting",
-          attempts: 0,
-          nextAt: new Date(),
-        }
-      : { status: "none", attempts: 0 },
-  } as Partial<Notification>);
+    ...(byEmail && {
+      emailStatus: "waiting",
+      emailTo: to,
+      emailSubject: subject,
+      emailBody: text,
+      emailNextAt: new Date(),
+    }),
+  });
 };
 
 // A message that fails must never undo the booking it is about.
@@ -134,10 +139,10 @@ export const notifyStay = (
     key,
     notify(
       key,
-      `${key}:${booking.id}:${event}`,
+      `${key}:${booking._id}:${event}`,
       recipientOf(booking),
       stayValues(booking, values),
-      { screen, id: booking.id },
+      { screen, id: booking._id },
     ),
   );
 
@@ -153,7 +158,7 @@ export const notifyRental = (
     key,
     notify(
       key,
-      `${key}:${booking.id}:${event}`,
+      `${key}:${booking._id}:${event}`,
       recipientOf(booking),
       (language) => ({
         "Booking no.": booking.number,
@@ -162,7 +167,7 @@ export const notifyRental = (
         "Drop-off time": formatMoment(booking.dropOffAt, language),
         ...values?.(language),
       }),
-      { screen: "car_booking", id: booking.id },
+      { screen: "car_booking", id: booking._id },
     ),
   );
 
@@ -176,7 +181,7 @@ export const notifyId = (
     key,
     notify(
       key,
-      `${key}:${guest.id}:${uploadedAt.getTime()}`,
+      `${key}:${guest._id}:${uploadedAt.getTime()}`,
       { guestId: guest._id, name: guest.fullName, email: guest.email },
       () => ({ Reason: reason }),
       { screen: "id" },
@@ -188,35 +193,35 @@ export const notifyId = (
 export const sendWaitingEmails = async (limit = 50) => {
   for (let count = 0; count < limit; count += 1) {
     const now = Date.now();
-    const next = await NotificationsModel.findOneAndUpdate(
-      { "email.status": "waiting", "email.nextAt": { $lte: new Date(now) } },
-      {
-        $inc: { "email.attempts": 1 },
+    const next = await change(
+      NotificationsTable,
+      [
+        { emailStatus: "waiting" },
+        lte(NotificationsTable.emailNextAt, new Date(now)),
+      ],
+      (row) => ({
+        emailAttempts: row.emailAttempts + 1,
         // If the server stops now, another run takes it after 10 minutes.
-        $set: { "email.nextAt": new Date(now + 10 * 60_000) },
-      },
-      { sort: { "email.nextAt": 1 }, returnDocument: "after" },
+        emailNextAt: new Date(now + 10 * 60_000),
+      }),
+      [asc(NotificationsTable.emailNextAt)],
     );
-    if (!next?.email) return;
-    const { to, subject, body, attempts } = next.email;
+    if (!next) return;
     let status: "sent" | "waiting" | "failed" = "sent";
     try {
-      await sendEmail(to!, subject!, body!);
+      await sendEmail(next.emailTo!, next.emailSubject!, next.emailBody!);
     } catch {
       // sendEmail has already logged why.
-      status = attempts >= MAX_EMAIL_ATTEMPTS ? "failed" : "waiting";
+      status = next.emailAttempts >= MAX_EMAIL_ATTEMPTS ? "failed" : "waiting";
     }
-    await NotificationsModel.updateOne(
+    await update(
+      NotificationsTable,
       { _id: next._id },
-      { $set: { "email.status": status } },
+      { emailStatus: status },
     );
   }
 };
 
 export const checkOpens = async ({ screen, id }: Opens) =>
   screen !== "apartment" ||
-  Boolean(
-    id &&
-    Types.ObjectId.isValid(id) &&
-    (await ApartmentsModel.exists({ _id: id })),
-  );
+  (isId(id) && (await exists(ApartmentsTable, { _id: id })));

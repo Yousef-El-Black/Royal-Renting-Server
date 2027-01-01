@@ -1,22 +1,21 @@
-import { Schema, model } from "mongoose";
+import {
+  boolean,
+  int,
+  mysqlTable,
+  text,
+  varchar,
+} from "drizzle-orm/mysql-core";
+import { primaryId } from "../db/columns";
 
-const PreferencesSchema: Schema = new Schema(
-  {
-    onboarding: {
-      type: [
-        {
-          _id: { type: Schema.Types.ObjectId, auto: true },
-          lang: { type: String, required: true, trim: true, default: "en" },
-          image: String,
-          title: String,
-          desc: String,
-          visible: { type: Boolean, default: true },
-          sortOrder: { type: Number, default: 0 },
-        },
-      ],
-    },
-  },
-  { timestamps: true },
-);
+// The older welcome screens, from before they had drafts in "Content".
+const OnboardingTable = mysqlTable("onboarding", {
+  _id: primaryId(),
+  lang: varchar({ length: 20 }).notNull().default("en"),
+  image: text(),
+  title: text(),
+  desc: text("description"),
+  visible: boolean().notNull().default(true),
+  sortOrder: int().notNull().default(0),
+});
 
-export default model("Preferences", PreferencesSchema);
+export default OnboardingTable;

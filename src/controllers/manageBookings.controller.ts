@@ -1,13 +1,21 @@
 import { Request, Response } from "express";
-import { QueryFilter } from "mongoose";
+import { SQL, and, desc, eq, gt, gte, inArray, lt, lte, or } from "drizzle-orm";
 import { z } from "zod";
+import {
+  change,
+  contains,
+  count,
+  find,
+  findById,
+  pageOf,
+  remove,
+  update,
+} from "../db/queries";
 import { can } from "../middleware/auth";
-import ApartmentsModel from "../models/apartments.model";
-import BookingsModel, {
-  Booking,
-  PAYMENT_METHODS,
-} from "../models/bookings.model";
-import ChangeRequestsModel from "../models/changeRequests.model";
+import ApartmentsTable from "../models/apartments.model";
+import BookingsTable, { Booking, activity } from "../models/bookings.model";
+import ChangeRequestsTable from "../models/changeRequests.model";
+import { PAYMENT_METHODS } from "../models/payments.model";
 import { day } from "../utils/apartmentInput";
 import {
   applyChange,
@@ -34,8 +42,6 @@ import { todayInCairo } from "../utils/pricing";
 import { changeBody } from "./bookings.controller";
 
 const PAGE_SIZE = 10;
-const escapeRegex = (text: string) =>
-  text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const page = z.coerce.number().int().min(1).default(1);
 const paymentMethod = z.enum(PAYMENT_METHODS);
 const text = (max: number) => z.string().trim().max(max);
@@ -43,7 +49,7 @@ const text = (max: number) => z.string().trim().max(max);
 const findBooking = async (req: Request) => {
   await expireUnpaid();
   const id = objectId.safeParse(req.params.id);
-  const booking = id.success ? await BookingsModel.findById(id.data) : null;
+  const booking = id.success ? await findById(BookingsTable, id.data) : null;
   if (!booking) throw new HttpError(404, "Booking not found");
   return booking;
 };
@@ -79,46 +85,38 @@ export const getBookingsController = async (req: Request, res: Response) => {
   const query = getBookingsQuery.parse(req.query);
   await expireUnpaid();
   const today = todayInCairo();
-  const tabs: Record<typeof query.tab, QueryFilter<Booking>> = {
-    all: {},
-    awaiting_payment: { status: "awaiting_payment" },
-    confirmed: { status: "confirmed", checkIn: { $gt: today } },
-    staying: {
-      status: "confirmed",
-      checkIn: { $lte: today },
-      checkOut: { $gte: today },
+  const { status, checkIn, checkOut } = BookingsTable;
+  const confirmed = eq(status, "confirmed");
+  const tabs: Record<typeof query.tab, SQL | undefined> = {
+    all: undefined,
+    awaiting_payment: eq(status, "awaiting_payment"),
+    confirmed: and(confirmed, gt(checkIn, today)),
+    staying: and(confirmed, lte(checkIn, today), gte(checkOut, today)),
+    completed: and(confirmed, lt(checkOut, today)),
+    cancelled: inArray(status, ["cancelled", "expired"]),
+  };
+  const filter = [
+    tabs[query.tab],
+    {
+      ...(query.apartmentId && { apartmentId: query.apartmentId }),
+      ...(query.paymentMethod && { paymentMethod: query.paymentMethod }),
     },
-    completed: { status: "confirmed", checkOut: { $lt: today } },
-    cancelled: { status: { $in: ["cancelled", "expired"] } },
-  };
-  const search = query.q && {
-    $regex: escapeRegex(query.q),
-    $options: "i",
-  };
-  const filter: QueryFilter<Booking> = {
-    $and: [
-      tabs[query.tab],
-      query.apartmentId ? { apartmentId: query.apartmentId } : {},
-      query.paymentMethod ? { paymentMethod: query.paymentMethod } : {},
-      query.from ? { checkOut: { $gt: query.from } } : {},
-      query.to ? { checkIn: { $lte: query.to } } : {},
-      search
-        ? {
-            $or: [
-              { number: search },
-              { guestName: search },
-              { guestPhone: search },
-            ],
-          }
-        : {},
-    ],
-  };
+    query.from ? gt(checkOut, query.from) : undefined,
+    query.to ? lte(checkIn, query.to) : undefined,
+    query.q
+      ? or(
+          contains(BookingsTable.number, query.q),
+          contains(BookingsTable.guestName, query.q),
+          contains(BookingsTable.guestPhone, query.q),
+        )
+      : undefined,
+  ];
   const [bookings, total] = await Promise.all([
-    BookingsModel.find(filter)
-      .sort({ _id: -1 })
-      .skip((query.page - 1) * PAGE_SIZE)
-      .limit(PAGE_SIZE),
-    BookingsModel.countDocuments(filter),
+    find(BookingsTable, filter, {
+      orderBy: [desc(BookingsTable._id)],
+      ...pageOf(query.page, PAGE_SIZE),
+    }),
+    count(BookingsTable, filter),
   ]);
   res.json({
     total,
@@ -158,7 +156,7 @@ export const createStaffBookingController = async (
 ) => {
   const { apartmentId, guestName, guestPhone, guestEmail, paidWith, ...stay } =
     createStaffBookingBody.parse(req.body);
-  const apartment = await ApartmentsModel.findById(apartmentId);
+  const apartment = await findById(ApartmentsTable, apartmentId);
   if (!apartment) throw new HttpError(404, "Apartment not found");
   const staffName = req.staff!.name;
   let booking = await createBooking(
@@ -218,15 +216,14 @@ export const cancelBookingController = async (req: Request, res: Response) => {
     fee,
     staffName: req.staff!.name,
   });
-  await ChangeRequestsModel.updateMany(
+  await update(
+    ChangeRequestsTable,
     { bookingId: booking._id, open: true, type: "cancel" },
     {
-      $set: {
-        status: "applied",
-        decidedBy: req.staff!.name,
-        decidedAt: new Date(),
-      },
-      $unset: { open: 1 },
+      status: "applied",
+      open: null,
+      decidedBy: req.staff!.name,
+      decidedAt: new Date(),
     },
   );
   res.json(await toStaffBooking(req, cancelled));
@@ -242,7 +239,7 @@ export const changeBookingController = async (req: Request, res: Response) => {
     const approved = await approveChange(request, req.staff!.name);
     res.status(201).json(toChangeView(approved));
   } catch (err) {
-    await ChangeRequestsModel.deleteOne({
+    await remove(ChangeRequestsTable, {
       _id: request._id,
       status: "pending",
     });
@@ -261,19 +258,16 @@ export const setDoorCodeBody = z.object({
 export const setDoorCodeController = async (req: Request, res: Response) => {
   const body = setDoorCodeBody.parse(req.body ?? {});
   const booking = await findBooking(req);
-  const updated = await BookingsModel.findOneAndUpdate(
+  const updated = await change(
+    BookingsTable,
     { _id: booking._id, status: "confirmed" },
-    {
-      $set: { doorCode: body.code ?? newDoorCode(booking.doorCode) },
-      $push: {
-        activity: {
-          type: "door_code_changed",
-          at: new Date(),
-          staffName: req.staff!.name,
-        },
-      },
-    },
-    { returnDocument: "after" },
+    (current) => ({
+      doorCode: body.code ?? newDoorCode(current.doorCode),
+      activity: [
+        ...current.activity,
+        activity("door_code_changed", req.staff!.name),
+      ],
+    }),
   );
   if (!updated) throw new HttpError(409, "This booking isn't confirmed");
   res.json(await toStaffBooking(req, updated));
@@ -282,19 +276,13 @@ export const setDoorCodeController = async (req: Request, res: Response) => {
 // Send Check-in Guide Controller (opens it to the guest before its time)
 export const sendGuideController = async (req: Request, res: Response) => {
   const booking = await findBooking(req);
-  const updated = await BookingsModel.findOneAndUpdate(
+  const updated = await change(
+    BookingsTable,
     { _id: booking._id, status: "confirmed" },
-    {
-      $set: { guideSentAt: new Date() },
-      $push: {
-        activity: {
-          type: "guide_sent",
-          at: new Date(),
-          staffName: req.staff!.name,
-        },
-      },
-    },
-    { returnDocument: "after" },
+    (current) => ({
+      guideSentAt: new Date(),
+      activity: [...current.activity, activity("guide_sent", req.staff!.name)],
+    }),
   );
   if (!updated) throw new HttpError(409, "This booking isn't confirmed");
   res.json(await toStaffBooking(req, updated));
@@ -315,23 +303,21 @@ export const getChangesQuery = z.object({
 export const getChangesController = async (req: Request, res: Response) => {
   const query = getChangesQuery.parse(req.query);
   await expireUnpaid();
-  const filter = { status: { $in: [...TAB_STATUSES[query.tab]] } };
+  const filter = { status: TAB_STATUSES[query.tab] };
   const [requests, total, pending] = await Promise.all([
-    ChangeRequestsModel.find(filter)
-      .sort({ _id: -1 })
-      .skip((query.page - 1) * PAGE_SIZE)
-      .limit(PAGE_SIZE),
-    ChangeRequestsModel.countDocuments(filter),
-    ChangeRequestsModel.countDocuments({ status: "pending" }),
+    find(ChangeRequestsTable, filter, {
+      orderBy: [desc(ChangeRequestsTable._id)],
+      ...pageOf(query.page, PAGE_SIZE),
+    }),
+    count(ChangeRequestsTable, filter),
+    count(ChangeRequestsTable, { status: "pending" }),
   ]);
   const bookings = await toBookingList(
     req,
-    await BookingsModel.find({
-      _id: { $in: requests.map((r) => r.bookingId) },
-    }),
+    await find(BookingsTable, { _id: requests.map((r) => r.bookingId) }),
     true,
   );
-  const byId = new Map(bookings.map((b) => [String(b._id), b]));
+  const byId = new Map(bookings.map((b) => [b._id, b]));
   res.json({
     pending,
     total,
@@ -339,7 +325,7 @@ export const getChangesController = async (req: Request, res: Response) => {
     pages: Math.ceil(total / PAGE_SIZE),
     requests: requests.map((request) => ({
       ...toChangeView(request),
-      booking: byId.get(String(request.bookingId)) ?? null,
+      booking: byId.get(request.bookingId) ?? null,
     })),
   });
 };
@@ -348,10 +334,10 @@ const findChange = async (req: Request) => {
   await expireUnpaid();
   const id = objectId.safeParse(req.params.id);
   const request = id.success
-    ? await ChangeRequestsModel.findById(id.data)
+    ? await findById(ChangeRequestsTable, id.data)
     : null;
   if (!request) throw new HttpError(404, "Request not found");
-  const booking = await BookingsModel.findById(request.bookingId);
+  const booking = await findById(BookingsTable, request.bookingId);
   if (!booking) throw new HttpError(404, "Booking not found");
   const needed =
     request.type === "cancel" ? "refunds:approve" : "bookings:manage";
@@ -377,14 +363,17 @@ export const approveChangeController = async (req: Request, res: Response) => {
     fee: booking.amountPaid + request.difference,
     staffName,
   });
-  request.set({
-    status: "applied",
-    open: undefined,
-    decidedBy: staffName,
-    decidedAt: new Date(),
-  });
-  await request.save();
-  return res.json(toChangeView(request));
+  const applied = await change(
+    ChangeRequestsTable,
+    { _id: request._id },
+    {
+      status: "applied",
+      open: null,
+      decidedBy: staffName,
+      decidedAt: new Date(),
+    },
+  );
+  return res.json(toChangeView(applied!));
 };
 
 export const declineChangeBody = z.object({
@@ -395,23 +384,21 @@ export const declineChangeBody = z.object({
 export const declineChangeController = async (req: Request, res: Response) => {
   const { reason } = declineChangeBody.parse(req.body);
   const { request, booking } = await findChange(req);
-  const declined = await ChangeRequestsModel.findOneAndUpdate(
+  const declined = await change(
+    ChangeRequestsTable,
     { _id: request._id, status: "pending" },
     {
-      $set: {
-        status: "declined",
-        declineReason: reason,
-        decidedBy: req.staff!.name,
-        decidedAt: new Date(),
-      },
-      $unset: { open: 1 },
+      status: "declined",
+      open: null,
+      declineReason: reason,
+      decidedBy: req.staff!.name,
+      decidedAt: new Date(),
     },
-    { returnDocument: "after" },
   );
   if (!declined) throw new HttpError(409, "This request was already decided");
   await releaseNights(declined._id);
   await notifyStay("request_declined", booking, {
-    event: declined.id,
+    event: declined._id,
     values: () => ({ Reason: reason }),
   });
   res.json(toChangeView(declined));

@@ -1,34 +1,33 @@
-import { MongoMemoryServer } from "mongodb-memory-server";
-import mongoose from "mongoose";
 import request from "supertest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { newId } from "../src/db/columns";
+import * as queries from "../src/db/queries";
 import {
-  afterAll,
-  afterEach,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  vi,
-} from "vitest";
+  count,
+  create,
+  find,
+  findOne,
+  remove,
+  update,
+} from "../src/db/queries";
 import app from "../src/app";
-import ApartmentsModel from "../src/models/apartments.model";
-import BookingRulesModel from "../src/models/bookingRules.model";
-import BookingsModel from "../src/models/bookings.model";
-import CampaignsModel from "../src/models/campaigns.model";
-import CarBookingsModel from "../src/models/carBookings.model";
-import DriversModel from "../src/models/drivers.model";
-import GuestsModel from "../src/models/guests.model";
-import NightsModel from "../src/models/nights.model";
-import NotificationsModel from "../src/models/notifications.model";
-import StaffModel from "../src/models/staff.model";
+import ApartmentsTable from "../src/models/apartments.model";
+import BookingRulesTable from "../src/models/bookingRules.model";
+import BookingsTable from "../src/models/bookings.model";
+import CampaignsTable from "../src/models/campaigns.model";
+import CarBookingsTable from "../src/models/carBookings.model";
+import DriversTable from "../src/models/drivers.model";
+import GuestsTable from "../src/models/guests.model";
+import NightsTable from "../src/models/nights.model";
+import NotificationsTable from "../src/models/notifications.model";
+import StaffTable from "../src/models/staff.model";
 import { confirmBooking } from "../src/utils/bookings";
 import { sendDueNotifications } from "../src/utils/dueNotifications";
 import * as email from "../src/utils/email";
 import { addDays, cairoTime, todayInCairo } from "../src/utils/pricing";
 import { startSession } from "../src/utils/sessions";
+import { clearTables, createAll } from "./helpers";
 
-let mongo: MongoMemoryServer;
 let apartmentId: string;
 const ids: Record<string, string> = {};
 const tokens: Record<string, string> = {};
@@ -59,7 +58,7 @@ const keys = async (as = "ahmed") => (await inbox(as)).map(({ key }) => key);
 
 let nextNumber = 1;
 const stay = (from: number, to: number, extra = {}) =>
-  BookingsModel.create({
+  create(BookingsTable, {
     number: `RR-${nextNumber++}`,
     source: "app",
     guestId: ids.ahmed,
@@ -79,7 +78,7 @@ const stay = (from: number, to: number, extra = {}) =>
     ...extra,
   });
 // Access tokens last 15 minutes, so moving the clock needs new ones.
-const accounts: ["guest" | "staff", string, mongoose.Types.ObjectId][] = [];
+const accounts: ["guest" | "staff", string, string][] = [];
 const signIn = async () => {
   for (const [type, name, id] of accounts) {
     tokens[name] = (await startSession(type, id, 864000)).accessToken;
@@ -92,17 +91,6 @@ const runAt = async (days: number, time: string) => {
   await sendDueNotifications();
 };
 
-beforeAll(async () => {
-  mongo = await MongoMemoryServer.create();
-  await mongoose.connect(mongo.getUri());
-  await Promise.all(Object.values(mongoose.models).map((m) => m.init()));
-});
-
-afterAll(async () => {
-  await mongoose.disconnect();
-  await mongo?.stop();
-});
-
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
@@ -111,23 +99,21 @@ afterEach(() => {
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.spyOn(console, "log").mockImplementation(() => {});
-  await Promise.all(
-    Object.values(mongoose.models).map((m) => m.deleteMany({})),
-  );
+  await clearTables();
   accounts.length = 0;
   // These tests are about times, not about the ID rule.
-  await BookingRulesModel.create({ requireId: false });
+  await create(BookingRulesTable, { requireId: false });
   for (const [name, language] of [
     ["ahmed", "en"],
     ["mona", "ar"],
   ]) {
-    const guest = await GuestsModel.create({
+    const guest = await create(GuestsTable, {
       email: `${name}@example.com`,
       fullName: name,
       phone: "01000000000",
       language,
     });
-    ids[name] = guest.id;
+    ids[name] = guest._id;
     accounts.push(["guest", name, guest._id]);
   }
   for (const [name, role] of [
@@ -135,7 +121,7 @@ beforeEach(async () => {
     ["accountant", "accountant"],
     ["content", "content_manager"],
   ]) {
-    const staff = await StaffModel.create({
+    const staff = await create(StaffTable, {
       name,
       email: `${name}@example.com`,
       role,
@@ -145,7 +131,7 @@ beforeEach(async () => {
   }
   await signIn();
   apartmentId = (
-    await ApartmentsModel.create({
+    await create(ApartmentsTable, {
       longitude: 31.4,
       latitude: 30,
       area: 140,
@@ -155,13 +141,13 @@ beforeEach(async () => {
       price: 1000,
       details: [{ lang: "en", title: "Olive Suite", address: "Building 31" }],
     })
-  ).id;
+  )._id;
 });
 
 describe("Booking messages", () => {
   it("tells the guest once when a booking is paid", async () => {
     const booking = await stay(10, 13, { status: "awaiting_payment" });
-    await NightsModel.create({
+    await create(NightsTable, {
       apartmentId,
       night: D(10),
       holderId: booking._id,
@@ -177,7 +163,7 @@ describe("Booking messages", () => {
     expect(list.find(({ key }) => key === "payment_received")).toMatchObject({
       title: "Payment received",
       body: `EGP 11,700 · Booking ${booking.number}`,
-      opens: { screen: "booking", id: booking.id },
+      opens: { screen: "booking", id: booking._id },
     });
     expect(JSON.stringify(list)).not.toMatch(/\{[A-Z]/);
 
@@ -190,7 +176,7 @@ describe("Booking messages", () => {
   });
 
   it("follows the guest's switches and language", async () => {
-    await GuestsModel.updateOne({ _id: ids.mona }, { fullName: "منى" });
+    await update(GuestsTable, { _id: ids.mona }, { fullName: "منى" });
     await patch("mona", "/guests/me", { notifications: { email: false } });
     const first = await stay(10, 13, {
       guestId: ids.mona,
@@ -200,9 +186,7 @@ describe("Booking messages", () => {
     expect((await inbox("mona")).map(({ title }) => title)).toContain(
       "تم تأكيد حجزك",
     );
-    expect(
-      await NotificationsModel.countDocuments({ "email.status": "waiting" }),
-    ).toBe(0);
+    expect(await count(NotificationsTable, { emailStatus: "waiting" })).toBe(0);
 
     const me = await patch("mona", "/guests/me", {
       notifications: { bookingUpdates: false },
@@ -222,12 +206,12 @@ describe("Booking messages", () => {
 
   it("explains a cancellation and a declined request", async () => {
     const booking = await stay(10, 13, { amountPaid: 11700 });
-    await post("ahmed", `/bookings/${booking.id}/cancel`);
+    await post("ahmed", `/bookings/${booking._id}/cancel`);
     const list = await get("accountant", "/bookings/manage/changes");
     const path = `/bookings/manage/changes/${list.body.requests[0]._id}`;
     await post("accountant", `${path}/decline`, { reason: "Please call us" });
     expect((await inbox())[0].body).toContain("Please call us");
-    await post("accountant", `/bookings/manage/${booking.id}/cancel`);
+    await post("accountant", `/bookings/manage/${booking._id}/cancel`);
     expect((await inbox())[0]).toMatchObject({
       key: "booking_cancelled",
       body: expect.stringContaining("Refund EGP 11,700"),
@@ -235,9 +219,13 @@ describe("Booking messages", () => {
   });
 
   it("keeps the booking when its message fails", async () => {
+    const { create } = queries;
     vi.spyOn(console, "error").mockImplementation(() => {});
-    vi.spyOn(NotificationsModel, "create").mockRejectedValue(new Error("down"));
     const booking = await stay(10, 13, { status: "awaiting_payment" });
+    vi.spyOn(queries, "create").mockImplementation(async (table, ...rest) => {
+      if ((table as unknown) === NotificationsTable) throw new Error("down");
+      return create(table, ...rest);
+    });
     const paid = await confirmBooking(booking._id, { amount: 11700 });
     expect(paid.status).toBe("confirmed");
   });
@@ -246,7 +234,7 @@ describe("Booking messages", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const booking = await stay(10, 13, { status: "awaiting_payment" });
     await confirmBooking(booking._id, { amount: 11700 });
-    await NotificationsModel.deleteOne({ key: "payment_received" });
+    await remove(NotificationsTable, { key: "payment_received" });
     const send = vi
       .spyOn(email, "sendEmail")
       .mockRejectedValue(new Error("down"));
@@ -258,7 +246,7 @@ describe("Booking messages", () => {
       await sendDueNotifications();
     }
     expect(send).toHaveBeenCalledTimes(5);
-    expect((await NotificationsModel.findOne())!.email!.status).toBe("failed");
+    expect((await findOne(NotificationsTable))!.emailStatus).toBe("failed");
   });
 });
 
@@ -291,14 +279,16 @@ describe("Timed messages", () => {
   });
 
   it("waits for the ID, and never sends the door code by email", async () => {
-    await BookingRulesModel.updateOne({}, { requireId: true });
+    await update(BookingRulesTable, {}, { requireId: true });
     await stay(10, 13, { doorCode: "7284" });
     await runAt(9, "15:00");
     expect(await keys()).toEqual(["arrival_reminder"]);
-    await BookingRulesModel.updateOne({}, { requireId: false });
+    await update(BookingRulesTable, {}, { requireId: false });
     await runAt(9, "15:01");
     expect(await keys()).toContain("guide_ready");
-    expect(JSON.stringify(await NotificationsModel.find())).not.toContain("7284");
+    expect(JSON.stringify(await find(NotificationsTable))).not.toContain(
+      "7284",
+    );
   });
 
   it("sends no late reminder for a last-minute booking or a cancelled one", async () => {
@@ -310,17 +300,17 @@ describe("Timed messages", () => {
   });
 
   it("sends the driver's name 2 hours before pick-up, and again if it changes", async () => {
-    const [karim, hossam] = await DriversModel.create([
+    const [karim, hossam] = await createAll(DriversTable, [
       { name: "Karim", phone: "0100", licenceValidUntil: D(900) },
       { name: "Hossam", phone: "0100", licenceValidUntil: D(900) },
     ]);
     const place = { type: "address", text: { ar: "", en: "" } };
-    const booking = await CarBookingsModel.create({
+    const booking = await create(CarBookingsTable, {
       number: "RC-1",
       source: "app",
       guestId: ids.ahmed,
       guestName: "Ahmed",
-      carId: new mongoose.Types.ObjectId(),
+      carId: newId(),
       carName: { ar: "مرسيدس", en: "Mercedes" },
       service: "with_driver",
       pickUpAt: cairoTime(D(5), "10:00"),
@@ -341,7 +331,11 @@ describe("Timed messages", () => {
     expect((await inbox()).map(({ body }) => body.split(" ")[0])).toEqual([
       "Karim",
     ]);
-    await CarBookingsModel.updateOne({ _id: booking._id }, { driverId: hossam._id });
+    await update(
+      CarBookingsTable,
+      { _id: booking._id },
+      { driverId: hossam._id },
+    );
     await runAt(5, "08:03");
     expect(await keys()).toHaveLength(2);
   });
@@ -403,8 +397,11 @@ describe("Notifications written by staff", () => {
   const text = { title: { en: "New Year" }, body: { en: "Book now" } };
 
   it("reaches only guests who accept offers, once, at its time", async () => {
-    await GuestsModel.updateOne({ _id: ids.ahmed }, { offersOptIn: true });
-    const count = await get("content", "/notifications/audience?audience=offers");
+    await update(GuestsTable, { _id: ids.ahmed }, { offersOptIn: true });
+    const count = await get(
+      "content",
+      "/notifications/audience?audience=offers",
+    );
     expect(count.body.guests).toBe(1);
     const sent = await post("content", "/notifications/campaigns", {
       ...text,
@@ -417,13 +414,13 @@ describe("Notifications written by staff", () => {
     expect(await keys()).toEqual([]);
     await runAt(1, "19:01");
     // As if the server had stopped before it finished.
-    await CampaignsModel.updateOne({}, { status: "sending" });
+    await update(CampaignsTable, {}, { status: "sending" });
     await runAt(1, "19:20");
     expect(await inbox()).toMatchObject([
       { title: "New Year", opens: { screen: "search" } },
     ]);
     expect(await keys("mona")).toEqual([]);
-    expect((await CampaignsModel.findOne())!).toMatchObject({
+    expect((await findOne(CampaignsTable))!).toMatchObject({
       status: "sent",
       sentCount: 1,
     });
@@ -460,7 +457,8 @@ describe("Notifications written by staff", () => {
   it("marks notifications as read for their owner only", async () => {
     const booking = await stay(10, 13, { status: "awaiting_payment" });
     await confirmBooking(booking._id, { amount: 1 });
-    const unread = async () => (await get("ahmed", "/notifications")).body.unread;
+    const unread = async () =>
+      (await get("ahmed", "/notifications")).body.unread;
     await post("mona", "/notifications/read");
     expect(await unread()).toBe(2);
     const first = (await get("ahmed", "/notifications")).body.notifications[0];

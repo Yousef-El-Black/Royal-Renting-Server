@@ -1,8 +1,23 @@
 import { Request, Response } from "express";
-import { QueryFilter } from "mongoose";
+import { SQL, and, eq, isNotNull, isNull, or, sql } from "drizzle-orm";
+import { MySqlColumn } from "drizzle-orm/mysql-core";
 import { z } from "zod";
+import {
+  change,
+  contains,
+  count,
+  countBy,
+  find,
+  findById,
+  jsonContains,
+  jsonText,
+  pageOf,
+  transaction,
+  update,
+  upsert,
+} from "../db/queries";
 import { RULE_TOKENS, usedTokens } from "../config/ruleTokens";
-import AppTextsModel, {
+import AppTextsTable, {
   AppText,
   TEXT_SECTIONS,
 } from "../models/appTexts.model";
@@ -20,8 +35,6 @@ import {
 import { offeredLanguages } from "../utils/languages";
 
 const PAGE_SIZE = 20;
-const escapeRegex = (text: string) =>
-  text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const word = z.string().trim().max(2000);
 
 type Words = { ar: string; en: string; [language: string]: string };
@@ -38,10 +51,7 @@ const same = (a: Words, b: Words) =>
 // Get App Texts Controller (every word, by its key)
 export const getAppTextsController = async (req: Request, res: Response) => {
   const language = requestLanguage(req);
-  const [texts, rules] = await Promise.all([
-    AppTextsModel.find().lean(),
-    getRules(),
-  ]);
+  const [texts, rules] = await Promise.all([find(AppTextsTable), getRules()]);
   res.vary("X-Locale");
   res.json(
     Object.fromEntries(
@@ -82,56 +92,48 @@ export const manageAppTextsQuery = z.object({
 export const manageAppTextsController = async (req: Request, res: Response) => {
   const { tab, section, q, page } = manageAppTextsQuery.parse(req.query);
   const languages = [...new Set(["ar", "en", ...(await offeredLanguages())])];
-  const search = q && { $regex: escapeRegex(q), $options: "i" };
-  const empty = (field: string) => ({
-    $or: languages.map((code) => ({
-      [`${field}.${code}`]: { $in: ["", null] },
-    })),
-  });
-  const tabs: Record<typeof tab, QueryFilter<AppText>> = {
-    all: {},
-    untranslated: {
-      $or: [
-        { draft: null, ...empty("published") },
-        { draft: { $ne: null }, ...empty("draft") },
-      ],
-    },
-    edited: { draft: { $ne: null } },
+  // Empty, or missing in at least one language.
+  const incomplete = (column: MySqlColumn) =>
+    or(
+      ...languages.map(
+        (code) => sql`coalesce(${jsonText(column, `$.${code}`)}, '') = ''`,
+      ),
+    );
+  const isEdited = isNotNull(AppTextsTable.draft);
+  const tabs: Record<typeof tab, SQL | undefined> = {
+    all: undefined,
+    untranslated: or(
+      and(isNull(AppTextsTable.draft), incomplete(AppTextsTable.published)),
+      and(isEdited, incomplete(AppTextsTable.draft)),
+    ),
+    edited: isEdited,
   };
-  const filter: QueryFilter<AppText> = {
-    $and: [
-      tabs[tab],
-      section ? { section } : {},
-      search
-        ? {
-            $or: [
-              "_id",
-              "name",
-              ...languages.flatMap((code) => [
-                `published.${code}`,
-                `draft.${code}`,
-              ]),
-            ].map((field) => ({ [field]: search })),
-          }
-        : {},
-    ],
-  };
+  const paths = languages.map((code) => `$.${code}`);
+  const filter = [
+    tabs[tab],
+    section && eq(AppTextsTable.section, section),
+    q
+      ? or(
+          contains(sql`lower(${AppTextsTable._id})`, q.toLowerCase()),
+          contains(AppTextsTable.name, q),
+          jsonContains(AppTextsTable.published, paths, q),
+          jsonContains(AppTextsTable.draft, paths, q),
+        )
+      : undefined,
+  ];
   const [texts, total, counts, edited] = await Promise.all([
-    AppTextsModel.find(filter)
-      .sort({ sortOrder: 1, _id: 1 })
-      .skip((page - 1) * PAGE_SIZE)
-      .limit(PAGE_SIZE)
-      .lean(),
-    AppTextsModel.countDocuments(filter),
-    AppTextsModel.aggregate<{ _id: string; count: number }>([
-      { $group: { _id: "$section", count: { $sum: 1 } } },
-    ]),
-    AppTextsModel.countDocuments(tabs.edited),
+    find(AppTextsTable, filter, {
+      orderBy: [AppTextsTable.sortOrder, AppTextsTable._id],
+      ...pageOf(page, PAGE_SIZE),
+    }),
+    count(AppTextsTable, filter),
+    countBy(AppTextsTable, AppTextsTable.section),
+    count(AppTextsTable, isEdited),
   ]);
   res.json({
     sections: TEXT_SECTIONS.map((key) => ({
       key,
-      count: counts.find(({ _id }) => _id === key)?.count ?? 0,
+      count: counts.get(key) ?? 0,
     })),
     waitingToPublish: edited,
     total,
@@ -146,7 +148,7 @@ export const updateAppTextBody = z.record(languageCode, word);
 // Update App Text Controller (saved as a draft until it's published)
 export const updateAppTextController = async (req: Request, res: Response) => {
   const input = updateAppTextBody.parse(req.body);
-  const text = await AppTextsModel.findById(String(req.params.key));
+  const text = await findById(AppTextsTable, String(req.params.key));
   if (!text) throw new HttpError(404, "Text not found");
   const next = { ...words(text.draft ?? text.published), ...input };
   // The app fills its own variables, such as {name}, so none may get lost.
@@ -168,9 +170,12 @@ export const updateAppTextController = async (req: Request, res: Response) => {
       );
     }
   }
-  text.set("draft", same(next, words(text.published)) ? undefined : next);
-  await text.save();
-  res.json(toView(text.toObject()));
+  const saved = await change(
+    AppTextsTable,
+    { _id: text._id },
+    { draft: same(next, words(text.published)) ? null : next },
+  );
+  res.json(toView(saved!));
 };
 
 // Publish App Texts Controller (every edited text)
@@ -178,12 +183,17 @@ export const publishAppTextsController = async (
   _req: Request,
   res: Response,
 ) => {
-  const { modifiedCount } = await AppTextsModel.updateMany(
-    { draft: { $ne: null } },
-    [{ $set: { published: "$draft" } }, { $unset: "draft" }],
-    { updatePipeline: true },
-  );
-  res.json({ published: modifiedCount });
+  const published = await transaction(async (tx) => {
+    const edited = isNotNull(AppTextsTable.draft);
+    await update(
+      AppTextsTable,
+      edited,
+      { published: sql`${AppTextsTable.draft}` },
+      tx,
+    );
+    return update(AppTextsTable, edited, { draft: null }, tx);
+  });
+  res.json({ published });
 };
 
 export const restoreAppTextsBody = z.object({
@@ -196,20 +206,18 @@ export const restoreAppTextsController = async (
   res: Response,
 ) => {
   const { keys } = restoreAppTextsBody.parse(req.body);
-  const texts = await AppTextsModel.find({ _id: { $in: keys } });
+  const texts = await find(AppTextsTable, { _id: keys });
+  const restored: AppText[] = [];
   for (const text of texts) {
     // Translations that the app's own list doesn't have are kept.
     const original = {
       ...words(text.draft ?? text.published),
       ...words(text.original),
     };
-    text.set(
-      "draft",
-      same(original, words(text.published)) ? undefined : original,
-    );
-    await text.save();
+    const draft = same(original, words(text.published)) ? null : original;
+    restored.push((await change(AppTextsTable, { _id: text._id }, { draft }))!);
   }
-  res.json(texts.map((text) => toView(text.toObject())));
+  res.json(restored.map(toView));
 };
 
 export const importAppTextsBody = z.object({
@@ -242,11 +250,11 @@ export const importAppTextsBody = z.object({
 export const importAppTextsController = async (req: Request, res: Response) => {
   const { texts } = importAppTextsBody.parse(req.body);
   const saved = new Map(
-    (await AppTextsModel.find().lean()).map((text) => [text._id, text]),
+    (await find(AppTextsTable)).map((text) => [text._id, text]),
   );
   let added = 0;
-  await AppTextsModel.bulkWrite(
-    texts.map(({ key, section, name, place, ...original }, sortOrder) => {
+  const rows = texts.map(
+    ({ key, section, name, place, ...original }, sortOrder) => {
       const old = saved.get(key);
       if (!old) added += 1;
       // Words that staff changed stay. The rest follow the app.
@@ -263,23 +271,13 @@ export const importAppTextsController = async (req: Request, res: Response) => {
           ),
         ),
       };
-      return {
-        updateOne: {
-          filter: { _id: key },
-          update: {
-            $set: {
-              section,
-              name,
-              place,
-              sortOrder,
-              original,
-              published,
-            },
-          },
-          upsert: true,
-        },
-      };
-    }),
+      return { _id: key, section, name, place, sortOrder, original, published };
+    },
   );
+  await transaction(async (tx) => {
+    for (const { _id, ...fields } of rows) {
+      await upsert(AppTextsTable, { _id, ...fields }, fields, tx);
+    }
+  });
   res.json({ added, updated: texts.length - added });
 };

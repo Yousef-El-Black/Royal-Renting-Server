@@ -1,15 +1,14 @@
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
-import { MongoMemoryServer } from "mongodb-memory-server";
-import mongoose from "mongoose";
 import request from "supertest";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
+import { create } from "../src/db/queries";
 import app from "../src/app";
-import { PERMISSIONS } from "../src/config/roles";
+import { PERMISSIONS, Permission } from "../src/config/roles";
 import { buildMarkdown } from "../src/docs/markdown";
 import { SECTIONS, examplePath } from "../src/docs/openapi";
-import RolesModel from "../src/models/roles.model";
-import StaffModel from "../src/models/staff.model";
+import RolesTable from "../src/models/roles.model";
+import StaffTable from "../src/models/staff.model";
 import { startSession } from "../src/utils/sessions";
 
 const endpoints = SECTIONS.flatMap((section) => section.endpoints);
@@ -17,18 +16,6 @@ const nameOf = ({ method, path }: { method: string; path: string }) =>
   `${method} ${path}`;
 const source = (file: string) =>
   readFileSync(path.join(__dirname, "../src/api", file), "utf8");
-
-let mongo: MongoMemoryServer;
-
-beforeAll(async () => {
-  mongo = await MongoMemoryServer.create();
-  await mongoose.connect(mongo.getUri());
-});
-
-afterAll(async () => {
-  await mongoose.disconnect();
-  await mongo?.stop();
-});
 
 describe("API reference", () => {
   it("describes every endpoint, and no others", () => {
@@ -85,13 +72,16 @@ describe("API reference", () => {
   });
 
   it("says correctly who can call each endpoint", async () => {
-    const tokenWith = async (permissions: readonly string[]) => {
-      const key = permissions.join() || "none";
-      const role = await RolesModel.create({ name: key, permissions });
-      const staff = await StaffModel.create({
+    let roles = 0;
+    const tokenWith = async (permissions: readonly Permission[]) => {
+      const role = await create(RolesTable, {
+        name: `Role ${++roles}`,
+        permissions: [...permissions],
+      });
+      const staff = await create(StaffTable, {
         name: "Someone",
-        email: `${role.id}@example.com`,
-        role: role.id,
+        email: `${role._id}@example.com`,
+        role: role._id,
         status: "active",
         passwordHash: "x",
       });

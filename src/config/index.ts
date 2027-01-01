@@ -8,7 +8,14 @@ if (!jwtSecret) {
 
 export const config = {
   port: process.env.PORT || 3000,
-  dbUri: process.env.DB_URI || "mongodb://localhost:27017/myapp",
+  // MySQL or MariaDB. Hostinger fills these in when it creates the database.
+  database: {
+    host: process.env.DB_HOST || "127.0.0.1",
+    port: Number(process.env.DB_PORT) || 3306,
+    database: process.env.DB_NAME || "royal_renting",
+    user: process.env.DB_USER || "root",
+    password: process.env.DB_PASSWORD || "",
+  },
   jwtSecret,
   // Encrypts ID documents. Without it, guests can't upload them.
   dataEncryptionKey: process.env.DATA_ENCRYPTION_KEY || "",
@@ -30,7 +37,7 @@ export const config = {
 // A missing setting only shows later, as a failed sign-in or a broken link.
 export const warnAboutSettings = () => {
   if (!config.isProduction) return;
-  if (!process.env.DB_URI) console.warn("DB_URI is not set");
+  if (!process.env.DB_NAME) console.warn("DB_NAME is not set");
   if (!config.smtp.host) {
     console.warn("SMTP_HOST is not set, so nobody can receive a sign-in code");
   }

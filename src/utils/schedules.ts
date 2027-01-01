@@ -1,100 +1,84 @@
-import { Types } from "mongoose";
-import SchedulesModel from "../models/schedules.model";
+import { asc, gt, isNull, lt, lte, ne, or } from "drizzle-orm";
+import { db } from "../db";
+import {
+  create,
+  find,
+  lockOne,
+  matching,
+  remove,
+  transaction,
+} from "../db/queries";
+import CarsTable from "../models/cars.model";
+import DriversTable from "../models/drivers.model";
+import SchedulesTable from "../models/schedules.model";
 import { HttpError } from "./httpError";
 
 type Period = { from: Date; to: Date };
 
-const overlapping = ({ from, to }: Period, now: Date) => ({
-  from: { $lt: to },
-  to: { $gt: from },
-  $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }],
-});
+const notExpired = (now: Date) =>
+  or(isNull(SchedulesTable.expiresAt), gt(SchedulesTable.expiresAt, now));
+
+const overlapping = ({ from, to }: Period, exceptHolder?: string) => [
+  lt(SchedulesTable.from, to),
+  gt(SchedulesTable.to, from),
+  notExpired(new Date()),
+  exceptHolder ? ne(SchedulesTable.holderId, exceptHolder) : undefined,
+];
 
 // Reserves a period for a holder, or moves and extends the one it has.
 // Without "expiresAt" the reservation is permanent.
-export const reserve = async (
-  resourceId: Types.ObjectId,
-  holderId: Types.ObjectId,
-  { from, to }: Period,
+export const reserve = (
+  resourceId: string,
+  holderId: string,
+  period: Period,
   message: string,
   expiresAt: Date | null = null,
-) => {
-  const now = new Date();
-  try {
-    await SchedulesModel.updateOne({ _id: resourceId }, {}, { upsert: true });
-  } catch (err) {
-    // Someone else has just created it, which is as good.
-    if ((err as { code?: number }).code !== 11000) throw err;
-  }
-  const saved = await SchedulesModel.findOneAndUpdate(
-    {
-      _id: resourceId,
-      periods: {
-        $not: {
-          $elemMatch: {
-            holderId: { $ne: holderId },
-            ...overlapping({ from, to }, now),
-          },
-        },
-      },
-    },
-    [
-      {
-        $set: {
-          periods: {
-            $concatArrays: [
-              {
-                // Also drops periods that ended, so the list stays short.
-                $filter: {
-                  input: "$periods",
-                  as: "period",
-                  cond: {
-                    $and: [
-                      { $ne: ["$$period.holderId", holderId] },
-                      { $gt: ["$$period.to", now] },
-                      {
-                        $or: [
-                          { $eq: ["$$period.expiresAt", null] },
-                          { $gt: ["$$period.expiresAt", now] },
-                        ],
-                      },
-                    ],
-                  },
-                },
-              },
-              [{ holderId, from, to, expiresAt }],
-            ],
-          },
-        },
-      },
-    ],
-    { updatePipeline: true },
-  );
-  if (!saved) throw new HttpError(409, message);
-};
+) =>
+  transaction(async (tx) => {
+    // Everyone who reserves the same car or driver waits here for their turn.
+    const resource =
+      (await lockOne(tx, CarsTable, { _id: resourceId })) ??
+      (await lockOne(tx, DriversTable, { _id: resourceId }));
+    if (!resource) throw new HttpError(409, message);
+    const [taken] = await find(
+      SchedulesTable,
+      [{ resourceId }, ...overlapping(period, holderId)],
+      { limit: 1 },
+      tx,
+    );
+    if (taken) throw new HttpError(409, message);
+    await remove(SchedulesTable, { resourceId, holderId }, tx);
+    await create(
+      SchedulesTable,
+      { resourceId, holderId, from: period.from, to: period.to, expiresAt },
+      tx,
+    );
+  });
 
-export const release = (resourceId: Types.ObjectId, holderId: Types.ObjectId) =>
-  SchedulesModel.updateOne(
-    { _id: resourceId },
-    { $pull: { periods: { holderId } } },
-  );
+export const release = (resourceId: string, holderId: string) =>
+  remove(SchedulesTable, { resourceId, holderId });
 
 // The cars or drivers that aren't free for the whole period.
-export const busyIds = (period: Period, exceptHolder?: Types.ObjectId) =>
-  SchedulesModel.find({
-    periods: {
-      $elemMatch: {
-        ...(exceptHolder && { holderId: { $ne: exceptHolder } }),
-        ...overlapping(period, new Date()),
-      },
-    },
-  }).distinct("_id");
-
-export const busyPeriods = async (resourceId: Types.ObjectId) => {
-  const now = new Date();
-  const schedule = await SchedulesModel.findById(resourceId);
-  return (schedule?.periods ?? [])
-    .filter(({ to, expiresAt }) => to > now && (!expiresAt || expiresAt > now))
-    .sort((a, b) => a.from.getTime() - b.from.getTime())
-    .map(({ from, to }) => ({ from, to }));
+export const busyIds = async (period: Period, exceptHolder?: string) => {
+  const rows = await db
+    .selectDistinct({ resourceId: SchedulesTable.resourceId })
+    .from(SchedulesTable)
+    .where(matching(SchedulesTable, overlapping(period, exceptHolder)));
+  return rows.map(({ resourceId }) => resourceId);
 };
+
+export const busyPeriods = async (resourceId: string) => {
+  const now = new Date();
+  const periods = await find(
+    SchedulesTable,
+    [{ resourceId }, gt(SchedulesTable.to, now), notExpired(now)],
+    { orderBy: [asc(SchedulesTable.from)] },
+  );
+  return periods.map(({ from, to }) => ({ from, to }));
+};
+
+export const removeOldPeriods = (now: Date) =>
+  remove(
+    SchedulesTable,
+    or(lte(SchedulesTable.to, now), lte(SchedulesTable.expiresAt, now)),
+  );

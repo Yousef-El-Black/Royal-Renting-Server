@@ -1,44 +1,51 @@
-import { Schema, model, InferSchemaType, HydratedDocument } from "mongoose";
-import { localTextField } from "./localText";
+import {
+  boolean,
+  index,
+  int,
+  mysqlTable,
+  varchar,
+} from "drizzle-orm/mysql-core";
+import { idColumn, json, primaryId, timestamps } from "../db/columns";
+import { LocalText } from "../utils/locale";
 
-// Each document is one real car, so it can have one rental at a time.
-const CarsSchema = new Schema(
+// Each row is one real car, so it can have one rental at a time.
+const CarsTable = mysqlTable(
+  "cars",
   {
-    name: localTextField,
+    _id: primaryId(),
+    name: json<LocalText>(),
     // A short line such as "Luxury sedan".
-    description: localTextField,
-    color: localTextField,
-    typeId: {
-      type: Schema.Types.ObjectId,
-      ref: "CarTypes",
-      required: true,
-      index: true,
-    },
-    modelYear: { type: Number, required: true },
-    seats: { type: Number, required: true },
-    gearbox: {
-      type: String,
-      enum: ["automatic", "manual"],
-      default: "automatic",
-    },
-    airConditioning: { type: Boolean, default: true },
+    description: json<LocalText>(),
+    color: json<LocalText>(),
+    typeId: idColumn().notNull(),
+    modelYear: int().notNull(),
+    seats: int().notNull(),
+    gearbox: varchar({ length: 10, enum: ["automatic", "manual"] })
+      .notNull()
+      .default("automatic"),
+    airConditioning: boolean().notNull().default(true),
     // Private: guests see it shortly before pick-up.
-    plate: { type: String, trim: true, default: "" },
+    plate: varchar({ length: 20 }).notNull().default(""),
 
     // Whole EGP per day. An empty price means the service isn't offered.
-    priceWithDriver: Number,
-    priceSelfDrive: Number,
+    priceWithDriver: int(),
+    priceSelfDrive: int(),
     // "Price includes": insurance, delivery, daily distance.
-    includes: [localTextField],
+    includes: json<LocalText[]>()
+      .notNull()
+      .$defaultFn(() => []),
 
     // The first photo is the cover.
-    photoIds: [Schema.Types.ObjectId],
-    visible: { type: Boolean, default: true },
-    sortOrder: { type: Number, default: 0 },
+    photoIds: json<string[]>()
+      .notNull()
+      .$defaultFn(() => []),
+    visible: boolean().notNull().default(true),
+    sortOrder: int().notNull().default(0),
+    ...timestamps(),
   },
-  { timestamps: true },
+  (table) => [index("cars_type").on(table.typeId)],
 );
 
-export type Car = HydratedDocument<InferSchemaType<typeof CarsSchema>>;
+export type Car = typeof CarsTable.$inferSelect;
 
-export default model("Cars", CarsSchema);
+export default CarsTable;

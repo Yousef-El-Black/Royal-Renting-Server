@@ -1,18 +1,17 @@
-import { MongoMemoryServer } from "mongodb-memory-server";
-import mongoose from "mongoose";
 import request from "supertest";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
+import { create, find, update } from "../src/db/queries";
 import app from "../src/app";
-import ApartmentsModel from "../src/models/apartments.model";
-import BookingsModel from "../src/models/bookings.model";
-import CarBookingsModel from "../src/models/carBookings.model";
-import GuestsModel from "../src/models/guests.model";
-import SchedulesModel from "../src/models/schedules.model";
-import StaffModel from "../src/models/staff.model";
+import ApartmentsTable from "../src/models/apartments.model";
+import BookingsTable from "../src/models/bookings.model";
+import CarBookingsTable from "../src/models/carBookings.model";
+import GuestsTable from "../src/models/guests.model";
+import SchedulesTable from "../src/models/schedules.model";
+import StaffTable from "../src/models/staff.model";
 import { addDays, todayInCairo } from "../src/utils/pricing";
 import { startSession } from "../src/utils/sessions";
+import { clearTables } from "./helpers";
 
-let mongo: MongoMemoryServer;
 let typeId: string;
 let carId: string;
 let karim: string;
@@ -53,7 +52,12 @@ const pay = (id: string) =>
   post("manager", `/car-bookings/manage/${id}/confirm-payment`, {
     method: "card",
   });
-const bookAndPay = async (from: number, to: number, as = "ahmed", extra = {}) => {
+const bookAndPay = async (
+  from: number,
+  to: number,
+  as = "ahmed",
+  extra = {},
+) => {
   const created = await book(from, to, as, extra);
   expect(created.status, JSON.stringify(created.body)).toBe(201);
   expect((await pay(created.body._id)).status).toBe(200);
@@ -65,7 +69,8 @@ const busy = async () =>
   (await open(`/cars/${carId}/availability`)).body.busy.length;
 const moveTo = (id: string, pickUpHours: number, dropOffHours: number) => {
   const at = (hours: number) => new Date(Date.now() + hours * 3_600_000);
-  return CarBookingsModel.updateOne(
+  return update(
+    CarBookingsTable,
     { _id: id },
     { pickUpAt: at(pickUpHours), dropOffAt: at(dropOffHours) },
   );
@@ -82,23 +87,10 @@ const carBody = () => ({
   includes: [{ ar: "تأمين شامل", en: "Comprehensive insurance" }],
 });
 
-beforeAll(async () => {
-  mongo = await MongoMemoryServer.create();
-  await mongoose.connect(mongo.getUri());
-  await Promise.all(Object.values(mongoose.models).map((m) => m.init()));
-});
-
-afterAll(async () => {
-  await mongoose.disconnect();
-  await mongo?.stop();
-});
-
 beforeEach(async () => {
-  await Promise.all(
-    Object.values(mongoose.models).map((m) => m.deleteMany({})),
-  );
+  await clearTables();
   for (const name of ["ahmed", "mona"]) {
-    const guest = await GuestsModel.create({
+    const guest = await create(GuestsTable, {
       email: `${name}@example.com`,
       fullName: name,
       phone: "01000000000",
@@ -111,7 +103,7 @@ beforeEach(async () => {
     ["accountant", "accountant"],
     ["content", "content_manager"],
   ]) {
-    const staff = await StaffModel.create({
+    const staff = await create(StaffTable, {
       name,
       email: `${name}@example.com`,
       role,
@@ -235,7 +227,7 @@ describe("Car booking", () => {
       stage: "needs_driver",
       amountPaid: 26100,
     });
-    expect((await SchedulesModel.findById(carId))!.periods).toMatchObject([
+    expect(await find(SchedulesTable, { resourceId: carId })).toMatchObject([
       { expiresAt: null },
     ]);
   });
@@ -249,7 +241,7 @@ describe("Car booking", () => {
     const statuses = results.map((r) => r.status);
     expect(statuses.filter((s) => s === 201)).toHaveLength(1);
     expect(statuses.filter((s) => s === 409)).toHaveLength(11);
-    expect((await SchedulesModel.findById(carId))!.periods).toHaveLength(1);
+    expect(await find(SchedulesTable, { resourceId: carId })).toHaveLength(1);
   });
 
   it("allows a pick-up at the moment another rental ends", async () => {
@@ -267,11 +259,8 @@ describe("Car booking", () => {
   it("frees the car when the payment time ends", async () => {
     const { body } = await book(5, 8);
     const past = new Date(Date.now() - 1000);
-    await CarBookingsModel.updateOne({ _id: body._id }, { holdExpiresAt: past });
-    await SchedulesModel.updateOne(
-      { _id: carId },
-      { $set: { "periods.0.expiresAt": past } },
-    );
+    await update(CarBookingsTable, { _id: body._id }, { holdExpiresAt: past });
+    await update(SchedulesTable, { resourceId: carId }, { expiresAt: past });
     expect(await busy()).toBe(0);
     expect((await book(6, 7, "mona")).status).toBe(201);
     // A late payment can't take the car back from someone else.
@@ -282,7 +271,7 @@ describe("Car booking", () => {
   });
 
   it("delivers to the address of the guest's own apartment booking", async () => {
-    const apartment = await ApartmentsModel.create({
+    const apartment = await create(ApartmentsTable, {
       longitude: 31.4,
       latitude: 30,
       area: 140,
@@ -293,19 +282,32 @@ describe("Car booking", () => {
       details: [{ lang: "en", title: "Olive Suite", address: "Building 31" }],
     });
     const stay = await post("ahmed", "/bookings", {
-      apartmentId: apartment.id,
+      apartmentId: apartment._id,
       checkIn: D(5),
       checkOut: D(8),
       adults: 2,
     });
-    const link = { apartmentBookingId: stay.body._id, from: { type: "apartment" } };
+    const link = {
+      apartmentBookingId: stay.body._id,
+      from: { type: "apartment" },
+    };
     expect((await book(5, 8, "ahmed", link)).status).toBe(400);
-    await BookingsModel.updateOne({ _id: stay.body._id }, { status: "confirmed" });
+    await update(
+      BookingsTable,
+      { _id: stay.body._id },
+      { status: "confirmed" },
+    );
     expect((await book(5, 8, "mona", link)).status).toBe(400);
     expect((await book(5, 8, "ahmed", { from: link.from })).status).toBe(400);
     const created = await book(5, 8, "ahmed", link);
-    expect(created.body.from).toEqual({ type: "apartment", text: "Olive Suite" });
-    const staff = await get("manager", `/car-bookings/manage/${created.body._id}`);
+    expect(created.body.from).toEqual({
+      type: "apartment",
+      text: "Olive Suite",
+    });
+    const staff = await get(
+      "manager",
+      `/car-bookings/manage/${created.body._id}`,
+    );
     expect(staff.body.apartmentBooking.number).toBe(stay.body.number);
   });
 
@@ -313,10 +315,16 @@ describe("Car booking", () => {
     await put("content", `/cars/${carId}`, { priceSelfDrive: 7000 });
     const selfDrive = { service: "self_drive" };
     expect((await book(5, 6, "ahmed", selfDrive)).status).toBe(400);
-    const id = await bookAndPay(5, 6, "ahmed", { ...selfDrive, hasLicence: true });
+    const id = await bookAndPay(5, 6, "ahmed", {
+      ...selfDrive,
+      hasLicence: true,
+    });
     expect((await assign(id, karim)).status).toBe(409);
     const list = await get("manager", "/car-bookings/manage?tab=confirmed");
-    expect(list.body.bookings[0]).toMatchObject({ stage: "confirmed", total: 7000 });
+    expect(list.body.bookings[0]).toMatchObject({
+      stage: "confirmed",
+      total: 7000,
+    });
   });
 
   it("keeps bookings private and sorted into tabs", async () => {
@@ -366,7 +374,8 @@ describe("Drivers", () => {
 
   it("shows the driver early only when staff send the details", async () => {
     const id = await bookAndPay(5, 6);
-    const send = () => post("manager", `/car-bookings/manage/${id}/send-driver`);
+    const send = () =>
+      post("manager", `/car-bookings/manage/${id}/send-driver`);
     expect((await send()).status).toBe(409);
     await assign(id, karim, { sendDetailsAutomatically: false });
     await moveTo(id, 1, 24);
@@ -383,7 +392,10 @@ describe("Drivers", () => {
     const results = await Promise.all([assign(a, karim), assign(b, karim)]);
     expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
     const [done, waiting] = results[0].status === 200 ? [a, b] : [b, a];
-    const options = await get("manager", `/car-bookings/manage/${waiting}/drivers`);
+    const options = await get(
+      "manager",
+      `/car-bookings/manage/${waiting}/drivers`,
+    );
     expect(options.body).toMatchObject([
       { name: "Hossam Adel", status: "available" },
       { name: "Karim Mahmoud", status: "busy" },
@@ -414,8 +426,13 @@ describe("Cancelling", () => {
       status: "pending",
       cancellationFee: 0,
     });
-    expect((await post("ahmed", `/car-bookings/${id}/cancel`)).status).toBe(409);
-    const list = await get("accountant", "/car-bookings/manage?tab=cancel_requested");
+    expect((await post("ahmed", `/car-bookings/${id}/cancel`)).status).toBe(
+      409,
+    );
+    const list = await get(
+      "accountant",
+      "/car-bookings/manage?tab=cancel_requested",
+    );
     expect(list.body).toMatchObject({ total: 1, cancelRequests: 1 });
 
     const path = `/car-bookings/manage/${id}/cancel`;
@@ -427,7 +444,7 @@ describe("Cancelling", () => {
       refunds: [{ amount: 25500, status: "pending" }],
     });
     expect(await busy()).toBe(0);
-    expect((await SchedulesModel.findById(karim))!.periods).toHaveLength(0);
+    expect(await find(SchedulesTable, { resourceId: karim })).toHaveLength(0);
   });
 
   it("charges one day after the 24-hour deadline", async () => {
@@ -440,7 +457,9 @@ describe("Cancelling", () => {
       refundAmount: 17000,
     });
     await moveTo(id, -1, 90);
-    expect((await post("ahmed", `/car-bookings/${id}/cancel`)).status).toBe(409);
+    expect((await post("ahmed", `/car-bookings/${id}/cancel`)).status).toBe(
+      409,
+    );
   });
 
   it("declines a request, and cancels at once when refunds are automatic", async () => {
@@ -449,7 +468,9 @@ describe("Cancelling", () => {
     const path = `/car-bookings/manage/${id}/decline-cancellation`;
     const declined = await post("accountant", path, { reason: "Call us" });
     expect(declined.body.cancelRequest).toMatchObject({ status: "declined" });
-    expect((await post("accountant", path, { reason: "Again" })).status).toBe(409);
+    expect((await post("accountant", path, { reason: "Again" })).status).toBe(
+      409,
+    );
 
     await put("admin", "/booking-rules", { autoRefund: true });
     const res = await post("ahmed", `/car-bookings/${id}/cancel`);

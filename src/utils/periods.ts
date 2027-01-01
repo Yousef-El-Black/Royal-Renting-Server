@@ -68,6 +68,6 @@ export const readPeriod = (query: z.infer<typeof periodQuery>) => {
 
 // The period as moments, for fields that are saved as a date and time.
 export const between = ({ from, to }: Period) => ({
-  $gte: cairoTime(from, "00:00"),
-  $lt: cairoTime(to, "00:00"),
+  from: cairoTime(from, "00:00"),
+  to: cairoTime(to, "00:00"),
 });

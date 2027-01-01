@@ -1,7 +1,15 @@
 import { Request, Response } from "express";
 import { z } from "zod";
-import AmenitiesModel from "../models/amenities.model";
-import ApartmentsModel from "../models/apartments.model";
+import {
+  change,
+  count,
+  create,
+  find,
+  jsonIncludes,
+  remove,
+} from "../db/queries";
+import AmenitiesTable from "../models/amenities.model";
+import ApartmentsTable from "../models/apartments.model";
 import { HttpError } from "../utils/httpError";
 import { localText, pickText, requestLanguage } from "../utils/locale";
 import { objectId } from "../utils/objectId";
@@ -13,6 +21,8 @@ export const amenityBody = z.object({
   sortOrder: z.number().int().min(0).optional(),
 });
 
+const ORDER = { orderBy: [AmenitiesTable.sortOrder, AmenitiesTable._id] };
+
 const findId = (req: Request) => {
   const id = objectId.safeParse(req.params.id);
   if (!id.success) throw new HttpError(404, "Amenity not found");
@@ -22,10 +32,7 @@ const findId = (req: Request) => {
 // Get Amenities Controller (for guests)
 export const getAmenitiesController = async (req: Request, res: Response) => {
   const lang = requestLanguage(req);
-  const amenities = await AmenitiesModel.find({ visible: true }).sort({
-    sortOrder: 1,
-    _id: 1,
-  });
+  const amenities = await find(AmenitiesTable, { visible: true }, ORDER);
   res.json(
     amenities.map((amenity) => ({
       _id: amenity._id,
@@ -40,22 +47,22 @@ export const manageAmenitiesController = async (
   _req: Request,
   res: Response,
 ) => {
-  res.json(await AmenitiesModel.find().sort({ sortOrder: 1, _id: 1 }));
+  res.json(await find(AmenitiesTable, {}, ORDER));
 };
 
 // Create Amenity Controller
 export const createAmenityController = async (req: Request, res: Response) => {
   const input = amenityBody.parse(req.body);
-  const sortOrder = await AmenitiesModel.countDocuments();
-  res.status(201).json(await AmenitiesModel.create({ sortOrder, ...input }));
+  const sortOrder = await count(AmenitiesTable);
+  res.status(201).json(await create(AmenitiesTable, { sortOrder, ...input }));
 };
 
 // Update Amenity Controller
 export const updateAmenityController = async (req: Request, res: Response) => {
-  const amenity = await AmenitiesModel.findByIdAndUpdate(
-    findId(req),
-    { $set: amenityBody.partial().parse(req.body) },
-    { returnDocument: "after" },
+  const amenity = await change(
+    AmenitiesTable,
+    { _id: findId(req) },
+    amenityBody.partial().parse(req.body),
   );
   if (!amenity) throw new HttpError(404, "Amenity not found");
   res.json(amenity);
@@ -64,12 +71,17 @@ export const updateAmenityController = async (req: Request, res: Response) => {
 // Delete Amenity Controller (also removes it from the apartments that have it)
 export const deleteAmenityController = async (req: Request, res: Response) => {
   const id = findId(req);
-  if (!(await AmenitiesModel.findByIdAndDelete(id))) {
+  if (!(await remove(AmenitiesTable, { _id: id }))) {
     throw new HttpError(404, "Amenity not found");
   }
-  await ApartmentsModel.updateMany(
-    { amenityIds: id },
-    { $pull: { amenityIds: id } },
+  const apartments = await find(
+    ApartmentsTable,
+    jsonIncludes(ApartmentsTable.amenityIds, id),
   );
+  for (const { _id } of apartments) {
+    await change(ApartmentsTable, { _id }, ({ amenityIds }) => ({
+      amenityIds: amenityIds.filter((amenityId) => amenityId !== id),
+    }));
+  }
   res.json({ message: "Amenity deleted successfully" });
 };

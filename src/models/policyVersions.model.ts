@@ -1,12 +1,14 @@
-import { Schema, model } from "mongoose";
+import { int, mysqlTable, varchar } from "drizzle-orm/mysql-core";
+import { json, moment, primaryId } from "../db/columns";
 
 // Every published text of the policies, so it's always possible to see what a
 // guest had accepted when they booked.
-const PolicyVersionsSchema = new Schema({
-  version: { type: Number, required: true },
-  policies: { type: Schema.Types.Mixed, required: true },
-  publishedAt: { type: Date, required: true },
-  publishedBy: String,
+const PolicyVersionsTable = mysqlTable("policy_versions", {
+  _id: primaryId(),
+  version: int().notNull(),
+  policies: json<unknown>().notNull(),
+  publishedAt: moment().notNull(),
+  publishedBy: varchar({ length: 100 }),
 });
 
-export default model("PolicyVersions", PolicyVersionsSchema);
+export default PolicyVersionsTable;

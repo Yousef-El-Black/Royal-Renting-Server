@@ -1,39 +1,58 @@
-import { Schema, model, InferSchemaType, HydratedDocument } from "mongoose";
+import {
+  boolean,
+  int,
+  mysqlTable,
+  text,
+  uniqueIndex,
+  varchar,
+} from "drizzle-orm/mysql-core";
+import {
+  exactText,
+  idColumn,
+  json,
+  moment,
+  primaryId,
+  timestamps,
+} from "../db/columns";
 
-const GuestsSchema = new Schema(
+// The switches in the app's notification settings.
+const ALL_ON = {
+  bookingUpdates: true,
+  checkInReminder: true,
+  checkInGuide: true,
+  email: true,
+};
+
+const GuestsTable = mysqlTable(
+  "guests",
   {
-    email: {
-      type: String,
-      required: true,
-      unique: true,
-      trim: true,
-      lowercase: true,
-    },
-    fullName: { type: String, trim: true, default: "" },
-    phone: { type: String, trim: true, default: "" },
-    nationality: { type: String, trim: true, default: "" },
+    _id: primaryId(),
+    // Always in lower case.
+    email: exactText({ length: 254 }).notNull(),
+    fullName: varchar({ length: 100 }).notNull().default(""),
+    phone: varchar({ length: 30 }).notNull().default(""),
+    nationality: varchar({ length: 60 }).notNull().default(""),
     // A two-letter code, such as "ar".
-    language: { type: String, default: "en" },
-    offersOptIn: { type: Boolean, default: false },
-    // The switches in the app's notification settings.
-    notifications: {
-      bookingUpdates: { type: Boolean, default: true },
-      checkInReminder: { type: Boolean, default: true },
-      checkInGuide: { type: Boolean, default: true },
-      email: { type: Boolean, default: true },
-    },
-    status: { type: String, enum: ["active", "blocked"], default: "active" },
+    language: varchar({ length: 2 }).notNull().default("en"),
+    offersOptIn: boolean().notNull().default(false),
+    notifications: json<typeof ALL_ON>()
+      .notNull()
+      .$defaultFn(() => ({ ...ALL_ON })),
+    status: varchar({ length: 10, enum: ["active", "blocked"] })
+      .notNull()
+      .default("active"),
     // The version of the policies the guest accepted last.
-    policiesVersion: { type: Number, default: 0 },
-    policiesAcceptedAt: Date,
-    photoId: Schema.Types.ObjectId,
+    policiesVersion: int().notNull().default(0),
+    policiesAcceptedAt: moment(),
+    photoId: idColumn(),
     // Written by staff, never shown to the guest.
-    notes: { type: String, trim: true, default: "" },
-    lastSeenAt: Date,
+    notes: text().notNull().default(""),
+    lastSeenAt: moment(),
+    ...timestamps(),
   },
-  { timestamps: true },
+  (table) => [uniqueIndex("guests_email").on(table.email)],
 );
 
-export type Guest = HydratedDocument<InferSchemaType<typeof GuestsSchema>>;
+export type Guest = typeof GuestsTable.$inferSelect;
 
-export default model("Guests", GuestsSchema);
+export default GuestsTable;

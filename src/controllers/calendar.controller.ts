@@ -1,11 +1,13 @@
 import { Request, Response } from "express";
-import { Types } from "mongoose";
+import { gt, lt } from "drizzle-orm";
 import { z } from "zod";
-import ApartmentsModel from "../models/apartments.model";
-import AreasModel from "../models/areas.model";
-import BlocksModel, { BLOCK_REASONS } from "../models/blocks.model";
-import BookingsModel from "../models/bookings.model";
-import ChangeRequestsModel from "../models/changeRequests.model";
+import { newId } from "../db/columns";
+import { create, exists, find, remove } from "../db/queries";
+import ApartmentsTable from "../models/apartments.model";
+import AreasTable from "../models/areas.model";
+import BlocksTable, { BLOCK_REASONS } from "../models/blocks.model";
+import BookingsTable from "../models/bookings.model";
+import ChangeRequestsTable from "../models/changeRequests.model";
 import { day } from "../utils/apartmentInput";
 import { expireUnpaid } from "../utils/bookings";
 import { HttpError } from "../utils/httpError";
@@ -37,28 +39,30 @@ export const getCalendarController = async (req: Request, res: Response) => {
   await expireUnpaid();
   const lang = requestLanguage(req);
   const [apartments, areas, bookings, blocks] = await Promise.all([
-    ApartmentsModel.find().sort({ sortOrder: 1, _id: 1 }),
-    AreasModel.find(),
-    BookingsModel.find({
-      status: { $in: ["awaiting_payment", "confirmed"] },
-      checkIn: { $lt: to },
-      checkOut: { $gt: from },
-    }),
-    BlocksModel.find({ from: { $lt: to }, to: { $gt: from } }),
+    find(
+      ApartmentsTable,
+      {},
+      { orderBy: [ApartmentsTable.sortOrder, ApartmentsTable._id] },
+    ),
+    find(AreasTable),
+    find(BookingsTable, [
+      { status: ["awaiting_payment", "confirmed"] },
+      lt(BookingsTable.checkIn, to),
+      gt(BookingsTable.checkOut, from),
+    ]),
+    find(BlocksTable, [lt(BlocksTable.from, to), gt(BlocksTable.to, from)]),
   ]);
-  const changes = await ChangeRequestsModel.find({ open: true });
-  const changedBookings = await BookingsModel.find({
-    _id: { $in: changes.map((change) => change.bookingId) },
+  const changes = await find(ChangeRequestsTable, { open: true });
+  const changedBookings = await find(BookingsTable, {
+    _id: changes.map((change) => change.bookingId),
   });
-  const areaNames = new Map(areas.map((a) => [a.id, pickText(a.name, lang)]));
+  const areaNames = new Map(areas.map((a) => [a._id, pickText(a.name, lang)]));
   const entries = new Map<string, Entry[]>();
-  const add = (apartmentId: unknown, entry: Entry) => {
-    const key = String(apartmentId);
-    entries.set(key, [...(entries.get(key) ?? []), entry]);
-  };
+  const add = (apartmentId: string, entry: Entry) =>
+    entries.set(apartmentId, [...(entries.get(apartmentId) ?? []), entry]);
 
   const cancelling = new Set(
-    changes.filter((c) => c.type === "cancel").map((c) => String(c.bookingId)),
+    changes.filter((c) => c.type === "cancel").map((c) => c.bookingId),
   );
   bookings.forEach((booking) =>
     add(booking.apartmentId, {
@@ -66,12 +70,12 @@ export const getCalendarController = async (req: Request, res: Response) => {
       _id: booking._id,
       from: booking.checkIn,
       to: booking.checkOut,
-      status: cancelling.has(booking.id) ? "cancelling" : booking.status,
+      status: cancelling.has(booking._id) ? "cancelling" : booking.status,
       label: booking.guestName,
     }),
   );
   changes.forEach((change) => {
-    const booking = changedBookings.find((b) => b._id.equals(change.bookingId));
+    const booking = changedBookings.find((b) => b._id === change.bookingId);
     if (!booking || !change.checkIn || !change.checkOut) return;
     const start = change.type === "extend" ? booking.checkOut : change.checkIn;
     if (start >= to || change.checkOut <= from) return;
@@ -102,11 +106,11 @@ export const getCalendarController = async (req: Request, res: Response) => {
     apartments: apartments.map((apartment) => ({
       _id: apartment._id,
       title: pickDetail(apartment.details, lang)?.title,
-      areaName: areaNames.get(String(apartment.areaId)) ?? null,
+      areaName: areaNames.get(apartment.areaId ?? "") ?? null,
       cover: apartment.photos[0]
         ? imageUrl(req, apartment.photos[0].imageId)
         : null,
-      entries: (entries.get(apartment.id) ?? []).sort((a, b) =>
+      entries: (entries.get(apartment._id) ?? []).sort((a, b) =>
         a.from.localeCompare(b.from),
       ),
     })),
@@ -128,12 +132,12 @@ export const createBlockController = async (req: Request, res: Response) => {
   if (count < 1 || count > 400) {
     throw new HttpError(400, "Choose a period of 1 to 400 days");
   }
-  if (!(await ApartmentsModel.exists({ _id: input.apartmentId }))) {
+  if (!(await exists(ApartmentsTable, { _id: input.apartmentId }))) {
     throw new HttpError(404, "Apartment not found");
   }
-  const _id = new Types.ObjectId();
+  const _id = newId();
   await takeNights(input.apartmentId, listDays(input.from, input.to), _id);
-  const block = await BlocksModel.create({
+  const block = await create(BlocksTable, {
     _id,
     ...input,
     createdBy: req.staff!.name,
@@ -145,10 +149,9 @@ export const createBlockController = async (req: Request, res: Response) => {
 // Remove Block Controller
 export const deleteBlockController = async (req: Request, res: Response) => {
   const id = objectId.safeParse(req.params.id);
-  const block = id.success
-    ? await BlocksModel.findByIdAndDelete(id.data)
-    : null;
-  if (!block) throw new HttpError(404, "Blocked period not found");
-  await releaseNights(block._id);
+  if (!id.success || !(await remove(BlocksTable, { _id: id.data }))) {
+    throw new HttpError(404, "Blocked period not found");
+  }
+  await releaseNights(id.data);
   res.json({ message: "The dates are free again" });
 };

@@ -1,18 +1,18 @@
-import { MongoMemoryServer } from "mongodb-memory-server";
-import mongoose from "mongoose";
 import request from "supertest";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
+import { like } from "drizzle-orm";
+import { create, find, findOne, update } from "../src/db/queries";
 import app from "../src/app";
 import { CONTENT } from "../src/config/content";
-import BookingsModel from "../src/models/bookings.model";
-import GuestsModel from "../src/models/guests.model";
-import NotificationsModel from "../src/models/notifications.model";
-import StaffModel from "../src/models/staff.model";
+import BookingsTable from "../src/models/bookings.model";
+import GuestsTable from "../src/models/guests.model";
+import NotificationsTable from "../src/models/notifications.model";
+import StaffTable from "../src/models/staff.model";
 import { sendDueNotifications } from "../src/utils/dueNotifications";
 import { addDays, todayInCairo } from "../src/utils/pricing";
 import { startSession } from "../src/utils/sessions";
+import { clearTables } from "./helpers";
 
-let mongo: MongoMemoryServer;
 let admin: string;
 let guest: string;
 let guestId: string;
@@ -54,22 +54,9 @@ const apartmentBody = {
 const addApartment = async (body: object = apartmentBody) =>
   (await call("post", "/apartments", { body })).body.apartment._id as string;
 
-beforeAll(async () => {
-  mongo = await MongoMemoryServer.create();
-  await mongoose.connect(mongo.getUri());
-  await Promise.all(Object.values(mongoose.models).map((m) => m.init()));
-});
-
-afterAll(async () => {
-  await mongoose.disconnect();
-  await mongo?.stop();
-});
-
 beforeEach(async () => {
-  await Promise.all(
-    Object.values(mongoose.models).map((m) => m.deleteMany({})),
-  );
-  const staff = await StaffModel.create({
+  await clearTables();
+  const staff = await create(StaffTable, {
     name: "Admin",
     email: "admin@example.com",
     role: "system_admin",
@@ -77,12 +64,12 @@ beforeEach(async () => {
     passwordHash: "x",
   });
   admin = (await startSession("staff", staff._id, 864000)).accessToken;
-  const account = await GuestsModel.create({
+  const account = await create(GuestsTable, {
     email: "g@example.com",
     fullName: "Camille",
     offersOptIn: true,
   });
-  guestId = account.id;
+  guestId = account._id;
   guest = (await startSession("guest", account._id, 864000)).accessToken;
   await offer({ ar: true, en: true, fr: true, ur: true, de: false });
 });
@@ -177,7 +164,7 @@ describe("More languages", () => {
   });
 
   it("writes messages in the guest's language, or wholly in English", async () => {
-    await GuestsModel.updateOne({ _id: guestId }, { language: "fr" });
+    await update(GuestsTable, { _id: guestId }, { language: "fr" });
     const apartmentId = await addApartment();
     const book = async (from: number) => {
       const checkIn = addDays(todayInCairo(), from);
@@ -195,9 +182,10 @@ describe("More languages", () => {
       await call("post", `/bookings/manage/${body._id}/confirm-payment`, {
         body: { method: "cash" },
       });
-      return NotificationsModel.findOne({
-        eventId: { $regex: `^booking_confirmed:${body._id}` },
-      });
+      return findOne(
+        NotificationsTable,
+        like(NotificationsTable.eventId, `booking_confirmed:${body._id}%`),
+      );
     };
     const english = await book(10);
     expect(english!.title).toBe("Your booking is confirmed");
@@ -223,14 +211,14 @@ describe("More languages", () => {
     expect(french!.title).toBe("Réservation confirmée");
     expect(french!.body).toContain("Suite Olive");
     // Its email has no French text yet, so all of it is English.
-    expect(french!.email!.body).toContain("Hello Camille");
-    const saved = await BookingsModel.findOne().lean();
+    expect(french!.emailBody).toContain("Hello Camille");
+    const saved = await findOne(BookingsTable);
     expect(saved!.apartmentTitle).toMatchObject({ fr: "Suite Olive" });
   });
 
   it("sends a written notification to the right guests", async () => {
     const add = (name: string, language: string) =>
-      GuestsModel.create({
+      create(GuestsTable, {
         email: `${name}@example.com`,
         language,
         offersOptIn: true,
@@ -259,7 +247,7 @@ describe("More languages", () => {
     });
     expect(sent.status).toBe(201);
     await sendDueNotifications();
-    const titles = (await NotificationsModel.find()).map(({ title }) => title);
+    const titles = (await find(NotificationsTable)).map(({ title }) => title);
     expect(titles.sort()).toEqual(["Bonjour", "Hello", "Hello"]);
     const half = await call("post", "/notifications/campaigns", {
       body: {

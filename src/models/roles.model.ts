@@ -1,13 +1,19 @@
-import { Schema, model } from "mongoose";
-import { PERMISSIONS } from "../config/roles";
+import { mysqlTable, uniqueIndex } from "drizzle-orm/mysql-core";
+import { Permission } from "../config/roles";
+import { exactText, json, primaryId, timestamps } from "../db/columns";
 
 // Roles added in the dashboard, next to the four in config/roles.ts.
-const RolesSchema = new Schema(
+const RolesTable = mysqlTable(
+  "roles",
   {
-    name: { type: String, required: true, trim: true, unique: true },
-    permissions: [{ type: String, enum: PERMISSIONS }],
+    _id: primaryId(),
+    name: exactText({ length: 100 }).notNull(),
+    permissions: json<Permission[]>()
+      .notNull()
+      .$defaultFn(() => []),
+    ...timestamps(),
   },
-  { timestamps: true },
+  (table) => [uniqueIndex("roles_name").on(table.name)],
 );
 
-export default model("Roles", RolesSchema);
+export default RolesTable;

@@ -1,17 +1,18 @@
-import { Schema, model } from "mongoose";
+import { index, mysqlTable, uniqueIndex } from "drizzle-orm/mysql-core";
+import { idColumn, primaryId, timestamps } from "../db/columns";
 
-const FavoritesSchema = new Schema(
+const FavoritesTable = mysqlTable(
+  "favorites",
   {
-    guestId: { type: Schema.Types.ObjectId, ref: "Guests", required: true },
-    apartmentId: {
-      type: Schema.Types.ObjectId,
-      ref: "Apartments",
-      required: true,
-    },
+    _id: primaryId(),
+    guestId: idColumn().notNull(),
+    apartmentId: idColumn().notNull(),
+    ...timestamps(),
   },
-  { timestamps: true },
+  (table) => [
+    uniqueIndex("favorites_guest").on(table.guestId, table.apartmentId),
+    index("favorites_apartment").on(table.apartmentId),
+  ],
 );
 
-FavoritesSchema.index({ guestId: 1, apartmentId: 1 }, { unique: true });
-
-export default model("Favorites", FavoritesSchema);
+export default FavoritesTable;

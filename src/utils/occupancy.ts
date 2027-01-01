@@ -1,7 +1,9 @@
-import ApartmentsModel from "../models/apartments.model";
-import AreasModel from "../models/areas.model";
-import BlocksModel from "../models/blocks.model";
-import BookingsModel from "../models/bookings.model";
+import { gt, lt } from "drizzle-orm";
+import { find } from "../db/queries";
+import ApartmentsTable from "../models/apartments.model";
+import AreasTable from "../models/areas.model";
+import BlocksTable from "../models/blocks.model";
+import BookingsTable from "../models/bookings.model";
 import { Language, pickDetail, pickText } from "./locale";
 import { Period } from "./periods";
 import { listDays } from "./pricing";
@@ -13,26 +15,30 @@ const percent = (part: number, whole: number) =>
 // count as booked; nights blocked for another reason can't be sold.
 export const occupancy = async ({ from, to }: Period, language: Language) => {
   const [apartments, areas, bookings, blocks] = await Promise.all([
-    ApartmentsModel.find({ visible: true }).sort({ sortOrder: 1, _id: 1 }),
-    AreasModel.find(),
-    BookingsModel.find({
-      status: "confirmed",
-      checkIn: { $lt: to },
-      checkOut: { $gt: from },
-    }),
-    BlocksModel.find({ from: { $lt: to }, to: { $gt: from } }),
+    find(
+      ApartmentsTable,
+      { visible: true },
+      { orderBy: [ApartmentsTable.sortOrder, ApartmentsTable._id] },
+    ),
+    find(AreasTable),
+    find(BookingsTable, [
+      { status: "confirmed" },
+      lt(BookingsTable.checkIn, to),
+      gt(BookingsTable.checkOut, from),
+    ]),
+    find(BlocksTable, [lt(BlocksTable.from, to), gt(BlocksTable.to, from)]),
   ]);
   const days = listDays(from, to);
   const inPeriod = (day: string) => from <= day && day < to;
   const list = apartments.map((apartment) => {
-    const stays = bookings.filter((b) => b.apartmentId.equals(apartment._id));
+    const stays = bookings.filter((b) => b.apartmentId === apartment._id);
     const nights = stays.flatMap((b) =>
       b.nights.filter(({ date }) => inPeriod(date)),
     );
     let website = 0;
     let closed = 0;
     blocks
-      .filter((block) => block.apartmentId.equals(apartment._id))
+      .filter((block) => block.apartmentId === apartment._id)
       .forEach((block) => {
         const blocked = listDays(block.from, block.to).filter(inPeriod).length;
         if (block.reason === "website_booking") website += blocked;
@@ -44,7 +50,7 @@ export const occupancy = async ({ from, to }: Period, language: Language) => {
       _id: apartment._id,
       title: pickDetail(apartment.details, language)?.title ?? "",
       area: pickText(
-        areas.find(({ _id }) => _id.equals(apartment.areaId))?.name,
+        areas.find(({ _id }) => _id === apartment.areaId)?.name,
         language,
       ),
       booked,

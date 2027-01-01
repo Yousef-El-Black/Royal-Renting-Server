@@ -1,31 +1,29 @@
-import { Schema, model, InferSchemaType, HydratedDocument } from "mongoose";
+import { mysqlTable, uniqueIndex, varchar } from "drizzle-orm/mysql-core";
+import { exactText, moment, primaryId, timestamps } from "../db/columns";
 
-const StaffSchema = new Schema(
+// Never send a whole row: it has the password's hash.
+const StaffTable = mysqlTable(
+  "staff",
   {
-    name: { type: String, required: true, trim: true },
-    email: {
-      type: String,
-      required: true,
-      unique: true,
-      trim: true,
-      lowercase: true,
-    },
+    _id: primaryId(),
+    name: varchar({ length: 100 }).notNull(),
+    // Always in lower case.
+    email: exactText({ length: 254 }).notNull(),
     // A name from config/roles.ts, or the id of a role added in the dashboard.
-    role: { type: String, required: true },
-    status: {
-      type: String,
-      enum: ["invited", "active", "disabled"],
-      default: "invited",
-    },
-    passwordHash: { type: String, select: false },
+    role: varchar({ length: 50 }).notNull(),
+    status: varchar({ length: 10, enum: ["invited", "active", "disabled"] })
+      .notNull()
+      .default("invited"),
+    passwordHash: exactText({ length: 100 }),
     // One-time link used to accept an invitation or reset a password.
-    passwordTokenHash: { type: String, select: false },
-    passwordTokenExpiresAt: { type: Date, select: false },
-    lastSignInAt: Date,
+    passwordTokenHash: exactText({ length: 64 }),
+    passwordTokenExpiresAt: moment(),
+    lastSignInAt: moment(),
+    ...timestamps(),
   },
-  { timestamps: true },
+  (table) => [uniqueIndex("staff_email").on(table.email)],
 );
 
-export type Staff = HydratedDocument<InferSchemaType<typeof StaffSchema>>;
+export type Staff = typeof StaffTable.$inferSelect;
 
-export default model("Staff", StaffSchema);
+export default StaffTable;

@@ -1,14 +1,14 @@
-import { Schema, model } from "mongoose";
-import { localTextField } from "./localText";
+import { boolean, int, mysqlTable } from "drizzle-orm/mysql-core";
+import { json, primaryId, timestamps } from "../db/columns";
+import { LocalText } from "../utils/locale";
 
 // Sedan, SUV and so on. The app shows them as filters.
-const CarTypesSchema = new Schema(
-  {
-    name: { ...localTextField, required: true },
-    visible: { type: Boolean, default: true },
-    sortOrder: { type: Number, default: 0 },
-  },
-  { timestamps: true },
-);
+const CarTypesTable = mysqlTable("car_types", {
+  _id: primaryId(),
+  name: json<LocalText>().notNull(),
+  visible: boolean().notNull().default(true),
+  sortOrder: int().notNull().default(0),
+  ...timestamps(),
+});
 
-export default model("CarTypes", CarTypesSchema);
+export default CarTypesTable;

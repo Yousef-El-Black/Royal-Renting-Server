@@ -1,16 +1,29 @@
-import { Schema, model } from "mongoose";
+import {
+  index,
+  mysqlTable,
+  uniqueIndex,
+  varchar,
+} from "drizzle-orm/mysql-core";
+import { idColumn, moment, primaryId } from "../db/columns";
 
-// One document for each taken night of an apartment. The unique index is what
+// One row for each taken night of an apartment. The unique index is what
 // makes booking the same night twice impossible, even at the same moment.
-const NightsSchema = new Schema({
-  apartmentId: { type: Schema.Types.ObjectId, required: true },
-  night: { type: String, required: true },
-  // The booking, change request or block that took the night.
-  holderId: { type: Schema.Types.ObjectId, required: true, index: true },
-  // Set while waiting for payment. The night is free again after this time.
-  expiresAt: { type: Date, expires: 0 },
-});
+const NightsTable = mysqlTable(
+  "nights",
+  {
+    _id: primaryId(),
+    apartmentId: idColumn().notNull(),
+    night: varchar({ length: 10 }).notNull(),
+    // The booking, change request or block that took the night.
+    holderId: idColumn().notNull(),
+    // Set while waiting for payment. The night is free again after this time.
+    expiresAt: moment(),
+  },
+  (table) => [
+    uniqueIndex("nights_night").on(table.apartmentId, table.night),
+    index("nights_holder").on(table.holderId),
+    index("nights_expiry").on(table.expiresAt),
+  ],
+);
 
-NightsSchema.index({ apartmentId: 1, night: 1 }, { unique: true });
-
-export default model("Nights", NightsSchema);
+export default NightsTable;

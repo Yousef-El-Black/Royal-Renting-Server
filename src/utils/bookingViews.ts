@@ -1,18 +1,19 @@
 import { Request } from "express";
-import ApartmentsModel, { Apartment } from "../models/apartments.model";
-import AreasModel from "../models/areas.model";
+import { exists, filled, find, findById, findOne } from "../db/queries";
+import ApartmentsTable, { Apartment } from "../models/apartments.model";
+import AreasTable from "../models/areas.model";
 import { getRules } from "../models/bookingRules.model";
 import { Booking } from "../models/bookings.model";
-import ChangeRequestsModel, {
+import ChangeRequestsTable, {
   ChangeRequest,
 } from "../models/changeRequests.model";
-import IdDocumentsModel from "../models/idDocuments.model";
-import ReviewsModel from "../models/reviews.model";
+import IdDocumentsTable from "../models/idDocuments.model";
+import ReviewsTable from "../models/reviews.model";
 import { arrivalTime, departureTime } from "./bookings";
 import { canEncrypt } from "./encryption";
 import { imageUrl } from "./images";
 import { pickDetail, pickText, requestLanguage } from "./locale";
-import { toRefundView } from "./payments";
+import { findRefunds } from "./payments";
 import { todayInCairo } from "./pricing";
 import { canReview } from "./reviews";
 
@@ -43,7 +44,7 @@ export const guideAvailableAt = async (
 export const waitsForId = async (booking: Booking) => {
   if (booking.guideSentAt || !canEncrypt()) return false;
   if (!(await getRules()).requireId) return false;
-  return !(await IdDocumentsModel.exists({
+  return !(await exists(IdDocumentsTable, {
     guestId: booking.guestId,
     status: "accepted",
   }));
@@ -53,13 +54,13 @@ export const toChangeView = (request: ChangeRequest) => ({
   _id: request._id,
   type: request.type,
   status: request.status,
-  checkIn: request.checkIn,
-  checkOut: request.checkOut,
+  checkIn: request.checkIn ?? undefined,
+  checkOut: request.checkOut ?? undefined,
   nightCount: request.nights.length,
   difference: request.difference,
-  reason: request.reason,
-  declineReason: request.declineReason,
-  payUntil: request.holdExpiresAt,
+  reason: request.reason ?? undefined,
+  declineReason: request.declineReason ?? undefined,
+  payUntil: request.holdExpiresAt ?? undefined,
   createdAt: request.createdAt,
 });
 
@@ -95,15 +96,15 @@ const summary = (
 
 const loadRelated = async (bookings: Booking[]) => {
   const [apartments, changes] = await Promise.all([
-    ApartmentsModel.find({ _id: { $in: bookings.map((b) => b.apartmentId) } }),
-    ChangeRequestsModel.find({
-      bookingId: { $in: bookings.map((b) => b._id) },
+    find(ApartmentsTable, { _id: bookings.map((b) => b.apartmentId) }),
+    find(ChangeRequestsTable, {
+      bookingId: bookings.map((b) => b._id),
       open: true,
     }),
   ]);
   return {
-    apartments: new Map(apartments.map((a) => [a.id as string, a])),
-    changes: new Map(changes.map((c) => [String(c.bookingId), c])),
+    apartments: new Map(apartments.map((a) => [a._id, a])),
+    changes: new Map(changes.map((c) => [c.bookingId, c])),
   };
 };
 
@@ -115,21 +116,20 @@ export const toBookingList = async (
   const [{ apartments, changes }, documents] = await Promise.all([
     loadRelated(bookings),
     forStaff
-      ? IdDocumentsModel.find(
-          { guestId: { $in: bookings.flatMap((b) => b.guestId ?? []) } },
-          { guestId: 1, status: 1 },
-        )
+      ? find(IdDocumentsTable, {
+          guestId: filled(bookings.map((b) => b.guestId)),
+        })
       : [],
   ]);
   const idStatuses = new Map(
-    documents.map(({ guestId, status }) => [String(guestId), status] as const),
+    documents.map(({ guestId, status }) => [guestId, status] as const),
   );
   return bookings.map((booking) => ({
     ...summary(
       req,
       booking,
-      apartments.get(String(booking.apartmentId)),
-      changes.get(booking.id),
+      apartments.get(booking.apartmentId),
+      changes.get(booking._id),
     ),
     ...(forStaff && {
       source: booking.source,
@@ -138,17 +138,17 @@ export const toBookingList = async (
       guestPhone: booking.guestPhone,
       // Guests without an account can't upload an ID.
       idStatus: booking.guestId
-        ? (idStatuses.get(String(booking.guestId)) ?? "not_uploaded")
+        ? (idStatuses.get(booking.guestId) ?? "not_uploaded")
         : null,
     }),
   }));
 };
 
-const money = (booking: Booking) => ({
+const money = async (booking: Booking) => ({
   nights: booking.nights,
   serviceFee: booking.serviceFee,
   amountPaid: booking.amountPaid,
-  refunds: booking.refunds.map(toRefundView),
+  refunds: (await findRefunds([booking._id]))(booking._id),
   cancelledAt: booking.cancelledAt ?? null,
   cancelReason: booking.cancelReason ?? null,
   cancellationFee: booking.cancellationFee ?? null,
@@ -156,17 +156,17 @@ const money = (booking: Booking) => ({
 
 export const toGuestBooking = async (req: Request, booking: Booking) => {
   const { apartments, changes } = await loadRelated([booking]);
-  const apartment = apartments.get(String(booking.apartmentId));
+  const apartment = apartments.get(booking.apartmentId);
   const lang = requestLanguage(req);
   const area = apartment?.areaId
-    ? await AreasModel.findById(apartment.areaId)
+    ? await findById(AreasTable, apartment.areaId)
     : null;
   const text = pickDetail(apartment?.details, lang);
   const confirmed = booking.status === "confirmed";
-  const review = await ReviewsModel.findOne({ bookingId: booking._id });
+  const review = await findOne(ReviewsTable, { bookingId: booking._id });
   return {
-    ...summary(req, booking, apartment, changes.get(booking.id)),
-    ...money(booking),
+    ...summary(req, booking, apartment, changes.get(booking._id)),
+    ...(await money(booking)),
     location: area
       ? { name: pickText(area.name, lang), city: pickText(area.city, lang) }
       : null,
@@ -186,10 +186,10 @@ export const toGuestBooking = async (req: Request, booking: Booking) => {
 
 export const toStaffBooking = async (req: Request, booking: Booking) => {
   const [listed] = await toBookingList(req, [booking], true);
-  const apartment = await ApartmentsModel.findById(booking.apartmentId);
+  const apartment = await findById(ApartmentsTable, booking.apartmentId);
   return {
     ...listed,
-    ...money(booking),
+    ...(await money(booking)),
     guestEmail: booking.guestEmail,
     doorCode: booking.doorCode
       ? {

@@ -1,9 +1,19 @@
-import { Types } from "mongoose";
-import AreasModel from "../models/areas.model";
-import ApartmentsModel from "../models/apartments.model";
+import { lte } from "drizzle-orm";
+import { newId } from "../db/columns";
+import {
+  appended,
+  change,
+  create,
+  find,
+  findById,
+  findOne,
+  update,
+} from "../db/queries";
+import AreasTable from "../models/areas.model";
+import ApartmentsTable from "../models/apartments.model";
 import { BookingRules, getRules } from "../models/bookingRules.model";
-import BookingsModel, { Booking } from "../models/bookings.model";
-import CarBookingsModel, { CarBooking } from "../models/carBookings.model";
+import BookingsTable, { Booking, activity } from "../models/bookings.model";
+import CarBookingsTable, { CarBooking } from "../models/carBookings.model";
 import { Car } from "../models/cars.model";
 import { nextNumber } from "../models/counters.model";
 import { Driver } from "../models/drivers.model";
@@ -12,7 +22,7 @@ import { LocalTime, PlaceInput } from "./carInput";
 import { HttpError } from "./httpError";
 import { formatMoney } from "./format";
 import { notifyRental } from "./notifications";
-import { Payment, newPayment, newRefund } from "./payments";
+import { Payment, addPayment, addRefund } from "./payments";
 import { addDays, cairoDay, todayInCairo } from "./pricing";
 import { release, reserve } from "./schedules";
 import { pickText } from "./locale";
@@ -21,7 +31,7 @@ type Service = CarBooking["service"];
 type Times = { pickUp: LocalTime; dropOff: LocalTime };
 type Guest = {
   source: "app" | "staff";
-  guestId?: Types.ObjectId;
+  guestId?: string;
   guestName: string;
   guestPhone: string;
   guestEmail: string;
@@ -32,7 +42,7 @@ const DAY_MS = 24 * HOUR_MS;
 const CAR_BUSY = "The car isn't free at this time";
 const DRIVER_BUSY = "The driver has another trip at this time";
 
-const period = (booking: CarBooking) => ({
+const period = (booking: Pick<CarBooking, "pickUpAt" | "dropOffAt">) => ({
   from: booking.pickUpAt,
   to: booking.dropOffAt,
 });
@@ -97,11 +107,8 @@ export const priceRental = (
   return { days, dayPrice, subtotal, airportFee, total: subtotal + airportFee };
 };
 
-const findApartmentBooking = async (
-  id: Types.ObjectId,
-  guestId?: Types.ObjectId,
-) => {
-  const booking = await BookingsModel.findOne({
+const findApartmentBooking = async (id: string, guestId?: string) => {
+  const booking = await findOne(BookingsTable, {
     _id: id,
     status: "confirmed",
     ...(guestId && { guestId }),
@@ -113,8 +120,8 @@ const findApartmentBooking = async (
 };
 
 const apartmentText = async (booking: Booking) => {
-  const apartment = await ApartmentsModel.findById(booking.apartmentId);
-  const area = await AreasModel.findById(apartment?.areaId);
+  const apartment = await findById(ApartmentsTable, booking.apartmentId);
+  const area = await findById(AreasTable, apartment?.areaId);
   const text = (lang: string) =>
     [pickText(booking.apartmentTitle, lang), pickText(area?.name, lang)]
       .filter(Boolean)
@@ -127,14 +134,21 @@ const apartmentText = async (booking: Booking) => {
   );
 };
 
-export const expireUnpaidCars = () =>
-  CarBookingsModel.updateMany(
-    { status: "awaiting_payment", holdExpiresAt: { $lte: new Date() } },
+export const expireUnpaidCars = async () => {
+  const late = await find(CarBookingsTable, [
+    { status: "awaiting_payment" },
+    lte(CarBookingsTable.holdExpiresAt, new Date()),
+  ]);
+  if (!late.length) return;
+  await update(
+    CarBookingsTable,
+    { _id: late.map(({ _id }) => _id), status: "awaiting_payment" },
     {
-      $set: { status: "expired" },
-      $push: { activity: { type: "expired", at: new Date() } },
+      status: "expired",
+      activity: appended(CarBookingsTable.activity, activity("expired")),
     },
   );
+};
 
 export const createCarBooking = async (
   car: Car,
@@ -143,7 +157,7 @@ export const createCarBooking = async (
     service: Service;
     from: PlaceInput;
     to: PlaceInput;
-    apartmentBookingId?: Types.ObjectId;
+    apartmentBookingId?: string;
   },
   staffName?: string,
 ) => {
@@ -173,7 +187,8 @@ export const createCarBooking = async (
     }
     return { type: place.type, text: linkedText };
   };
-  const booking = new CarBookingsModel({
+  const booking = {
+    _id: newId(),
     ...guest,
     carId: car._id,
     carName: car.name,
@@ -189,8 +204,8 @@ export const createCarBooking = async (
     airportFee,
     total,
     holdExpiresAt: new Date(Date.now() + rules.paymentMinutes * 60_000),
-    activity: [{ type: "created", staffName }],
-  });
+    activity: [activity("created", staffName)],
+  };
   await reserve(
     car._id,
     booking._id,
@@ -199,8 +214,8 @@ export const createCarBooking = async (
     booking.holdExpiresAt,
   );
   try {
-    booking.number = `RC-${await nextNumber("carBookings")}`;
-    return await booking.save();
+    const number = `RC-${await nextNumber("carBookings")}`;
+    return await create(CarBookingsTable, { ...booking, number });
   } catch (err) {
     await release(car._id, booking._id);
     throw err;
@@ -209,11 +224,11 @@ export const createCarBooking = async (
 
 // Called when the money arrives. Safe to call twice for the same booking.
 export const confirmCarBooking = async (
-  bookingId: Types.ObjectId,
+  bookingId: string,
   payment: Payment,
   staffName?: string,
 ) => {
-  const booking = await CarBookingsModel.findById(bookingId);
+  const booking = await findById(CarBookingsTable, bookingId);
   if (!booking) throw new HttpError(404, "Booking not found");
   if (booking.status === "cancelled") {
     throw new HttpError(409, "This booking was cancelled");
@@ -227,29 +242,25 @@ export const confirmCarBooking = async (
     CAR_BUSY,
     new Date(Date.now() + 5 * 60_000),
   );
-  const received = await newPayment(payment, staffName);
-  const confirmed = await CarBookingsModel.findOneAndUpdate(
-    { _id: booking._id, status: { $in: ["awaiting_payment", "expired"] } },
-    {
-      $set: {
-        status: "confirmed",
+  const confirmed = await change(
+    CarBookingsTable,
+    { _id: booking._id, status: ["awaiting_payment", "expired"] },
+    async (current, tx) => {
+      await addPayment(tx, "car", current._id, payment, staffName);
+      return {
+        status: "confirmed" as const,
         amountPaid: payment.amount,
         paymentMethod: payment.method,
-      },
-      $unset: { holdExpiresAt: 1 },
-      $push: {
-        payments: received,
-        activity: {
-          $each: [
-            { type: "payment_received", at: new Date(), staffName },
-            { type: "confirmed", at: new Date() },
-          ],
-        },
-      },
+        holdExpiresAt: null,
+        activity: [
+          ...current.activity,
+          activity("payment_received", staffName),
+          activity("confirmed"),
+        ],
+      };
     },
-    { returnDocument: "after" },
   );
-  const current = confirmed ?? (await CarBookingsModel.findById(bookingId));
+  const current = confirmed ?? (await findById(CarBookingsTable, bookingId));
   if (current?.status !== "confirmed") {
     await release(booking.carId, booking._id);
     throw new HttpError(409, "This booking was cancelled");
@@ -290,33 +301,34 @@ export const cancelCarBooking = async (
   }: { reason?: string; fee: number; staffName?: string },
 ) => {
   const refund = booking.amountPaid - fee;
-  const refunds = refund > 0 ? [await newRefund(refund)] : [];
-  const cancelled = await CarBookingsModel.findOneAndUpdate(
+  const cancelled = await change(
+    CarBookingsTable,
     // The amounts were worked out from this state, so it must not have changed.
     {
       _id: booking._id,
       status: booking.status,
       amountPaid: booking.amountPaid,
     },
-    {
-      $set: {
-        status: "cancelled",
+    async (current, tx) => {
+      if (refund > 0) await addRefund(tx, "car", current, refund);
+      const request = current.cancelRequest;
+      return {
+        status: "cancelled" as const,
         cancelledAt: new Date(),
         cancelReason: reason,
         cancellationFee: fee,
-        ...(booking.cancelRequest?.status === "pending" && {
-          "cancelRequest.status": "approved",
-          "cancelRequest.decidedBy": staffName,
-          "cancelRequest.decidedAt": new Date(),
+        holdExpiresAt: null,
+        activity: [...current.activity, activity("cancelled", staffName)],
+        ...(request?.status === "pending" && {
+          cancelRequest: {
+            ...request,
+            status: "approved" as const,
+            decidedBy: staffName,
+            decidedAt: new Date().toISOString(),
+          },
         }),
-      },
-      $unset: { holdExpiresAt: 1 },
-      $push: {
-        activity: { type: "cancelled", at: new Date(), staffName },
-        refunds: { $each: refunds },
-      },
+      };
     },
-    { returnDocument: "after" },
   );
   if (!cancelled) {
     throw new HttpError(409, "The booking has just changed. Please try again");
@@ -351,27 +363,26 @@ export const assignDriver = async (
     throw new HttpError(409, "The driver's licence expires before drop-off");
   }
   const previous = booking.driverId;
-  const isNew = !previous?.equals(driver._id);
+  const isNew = previous !== driver._id;
   if (isNew) {
     await reserve(driver._id, booking._id, period(booking), DRIVER_BUSY);
   }
-  const updated = await CarBookingsModel.findOneAndUpdate(
+  const updated = await change(
+    CarBookingsTable,
     // Fails if the booking was cancelled or given to someone else meanwhile.
-    { _id: booking._id, status: "confirmed", driverId: previous ?? null },
-    {
-      $set: { driverId: driver._id, ...details },
+    { _id: booking._id, status: "confirmed", driverId: previous },
+    (current) => ({
+      driverId: driver._id,
+      ...details,
       // The guest hasn't seen the new driver yet.
-      ...(isNew && { $unset: { detailsSentAt: 1 } }),
-      $push: {
-        activity: { type: "driver_assigned", at: new Date(), staffName },
-      },
-    },
-    { returnDocument: "after" },
+      ...(isNew && { detailsSentAt: null }),
+      activity: [...current.activity, activity("driver_assigned", staffName)],
+    }),
   );
   if (!updated) {
-    const current = await CarBookingsModel.findById(booking._id);
+    const current = await findById(CarBookingsTable, booking._id);
     const stillTheirs =
-      current?.status === "confirmed" && current.driverId?.equals(driver._id);
+      current?.status === "confirmed" && current.driverId === driver._id;
     if (isNew && !stillTheirs) await release(driver._id, booking._id);
     throw new HttpError(409, "The booking has just changed. Please try again");
   }

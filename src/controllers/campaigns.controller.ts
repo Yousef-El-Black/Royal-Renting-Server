@@ -1,7 +1,16 @@
+import { desc } from "drizzle-orm";
 import { Request, Response } from "express";
 import { z } from "zod";
-import CampaignsModel, { AUDIENCES, Campaign } from "../models/campaigns.model";
-import GuestsModel from "../models/guests.model";
+import {
+  change,
+  count,
+  create,
+  find,
+  pageOf,
+  withoutEmpty,
+} from "../db/queries";
+import CampaignsTable, { AUDIENCES } from "../models/campaigns.model";
+import GuestsTable from "../models/guests.model";
 import { OPENS } from "../models/notifications.model";
 import { audienceFilter } from "../utils/dueNotifications";
 import { HttpError } from "../utils/httpError";
@@ -67,12 +76,8 @@ export const countAudienceQuery = z.object({
 export const countAudienceController = async (req: Request, res: Response) => {
   const { audience, language } = countAudienceQuery.parse(req.query);
   const title = Object.fromEntries(language.map((code) => [code, "x"]));
-  const filter = await audienceFilter({
-    audience,
-    title,
-    guestIds: [] as unknown as Campaign["guestIds"],
-  });
-  res.json({ guests: await GuestsModel.countDocuments(filter) });
+  const filter = await audienceFilter({ audience, title, guestIds: [] });
+  res.json({ guests: await count(GuestsTable, filter) });
 };
 
 // Schedule Campaign Controller
@@ -84,13 +89,13 @@ export const createCampaignController = async (req: Request, res: Response) => {
   if (!(await checkOpens(input.opens))) {
     throw new HttpError(400, "Choose an apartment to open");
   }
-  const campaign = await CampaignsModel.create({
+  const campaign = await create(CampaignsTable, {
     ...input,
     guestIds: input.audience === "selected" ? input.guestIds : [],
     sendAt: input.sendAt ?? new Date(),
     createdBy: req.staff!.name,
   });
-  res.status(201).json(campaign);
+  res.status(201).json(withoutEmpty(campaign));
 };
 
 export const getCampaignsQuery = z.object({
@@ -101,26 +106,37 @@ export const getCampaignsQuery = z.object({
 export const getCampaignsController = async (req: Request, res: Response) => {
   const { page } = getCampaignsQuery.parse(req.query);
   const [total, campaigns] = await Promise.all([
-    CampaignsModel.countDocuments(),
-    CampaignsModel.find()
-      .select("-guestIds")
-      .sort({ sendAt: -1 })
-      .skip((page - 1) * PAGE_SIZE)
-      .limit(PAGE_SIZE),
+    count(CampaignsTable),
+    find(
+      CampaignsTable,
+      {},
+      {
+        orderBy: [desc(CampaignsTable.sendAt)],
+        ...pageOf(page, PAGE_SIZE),
+      },
+    ),
   ]);
-  res.json({ total, page, pages: Math.ceil(total / PAGE_SIZE), campaigns });
+  res.json({
+    total,
+    page,
+    pages: Math.ceil(total / PAGE_SIZE),
+    // The list of guests can be very long, and the history doesn't show it.
+    campaigns: campaigns.map(({ guestIds: _guestIds, ...campaign }) =>
+      withoutEmpty(campaign),
+    ),
+  });
 };
 
 // Cancel Campaign Controller
 export const cancelCampaignController = async (req: Request, res: Response) => {
   const id = objectId.safeParse(req.params.id);
   const campaign = id.success
-    ? await CampaignsModel.findOneAndUpdate(
+    ? await change(
+        CampaignsTable,
         { _id: id.data, status: "scheduled" },
-        { $set: { status: "cancelled" } },
-        { returnDocument: "after" },
+        { status: "cancelled" },
       )
     : null;
   if (!campaign) throw new HttpError(409, "This notification was already sent");
-  res.json(campaign);
+  res.json(withoutEmpty(campaign));
 };

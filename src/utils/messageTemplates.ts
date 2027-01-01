@@ -5,7 +5,8 @@ import {
   Variable,
   messageDefault,
 } from "../config/messages";
-import MessageTemplatesModel, {
+import { find, findById } from "../db/queries";
+import MessageTemplatesTable, {
   MessageTemplate,
 } from "../models/messageTemplates.model";
 import { LocalText } from "./locale";
@@ -45,10 +46,10 @@ const merge = (key: MessageKey, saved?: MessageTemplate | null) => {
 export type Message = ReturnType<typeof merge>;
 
 export const getMessage = async (key: MessageKey) =>
-  merge(key, await MessageTemplatesModel.findById(key).lean());
+  merge(key, await findById(MessageTemplatesTable, key));
 
 export const getMessages = async () => {
-  const saved = await MessageTemplatesModel.find().lean();
+  const saved = await find(MessageTemplatesTable);
   return MESSAGE_KEYS.map((key) =>
     merge(
       key,

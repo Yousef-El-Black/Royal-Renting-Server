@@ -1,8 +1,9 @@
 import { Request } from "express";
-import AmenitiesModel from "../models/amenities.model";
+import { filled, find, withoutEmpty } from "../db/queries";
+import AmenitiesTable from "../models/amenities.model";
 import { Apartment } from "../models/apartments.model";
 import { getRules } from "../models/bookingRules.model";
-import AreasModel from "../models/areas.model";
+import AreasTable from "../models/areas.model";
 import { approximate } from "./apartmentSearch";
 import { imageUrl } from "./images";
 import { pickDetail, pickText, requestLanguage } from "./locale";
@@ -20,18 +21,19 @@ export const toGuestView = async (req: Request, apartments: Apartment[]) => {
   const lang = requestLanguage(req);
   const [rules, areas, amenities] = await Promise.all([
     getRules(),
-    AreasModel.find({ _id: { $in: apartments.map((a) => a.areaId) } }),
-    AmenitiesModel.find({
-      _id: { $in: apartments.flatMap((a) => a.amenityIds) },
-      visible: true,
-    }).sort({ sortOrder: 1, _id: 1 }),
+    find(AreasTable, { _id: filled(apartments.map((a) => a.areaId)) }),
+    find(
+      AmenitiesTable,
+      { _id: apartments.flatMap((a) => a.amenityIds), visible: true },
+      { orderBy: [AmenitiesTable.sortOrder, AmenitiesTable._id] },
+    ),
   ]);
-  const areaById = new Map(areas.map((area) => [area.id, area]));
+  const areaById = new Map(areas.map((area) => [area._id, area]));
 
   return apartments.map((apartment) => {
-    const area = areaById.get(String(apartment.areaId));
+    const area = areaById.get(apartment.areaId ?? "");
     const text = pickDetail(apartment.details, lang);
-    const amenityIds = new Set(apartment.amenityIds.map(String));
+    const amenityIds = new Set(apartment.amenityIds);
     return {
       _id: apartment._id,
       title: text?.title ?? "",
@@ -65,7 +67,7 @@ export const toGuestView = async (req: Request, apartments: Apartment[]) => {
         caption: pickText(photo.caption, lang),
       })),
       amenities: amenities
-        .filter((amenity) => amenityIds.has(amenity.id))
+        .filter((amenity) => amenityIds.has(amenity._id))
         .map((amenity) => ({
           _id: amenity._id,
           name: pickText(amenity.name, lang),
@@ -85,7 +87,7 @@ export const toGuestView = async (req: Request, apartments: Apartment[]) => {
 };
 
 export const toStaffView = (req: Request, apartment: Apartment) => ({
-  ...apartment.toObject(),
+  ...withoutEmpty(apartment),
   photos: photosWithUrls(req, apartment),
   draft: apartment.draft
     ? { savedBy: apartment.draft.savedBy, savedAt: apartment.draft.savedAt }

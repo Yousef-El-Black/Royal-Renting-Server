@@ -1,13 +1,22 @@
 import { Request, Response } from "express";
-import { QueryFilter } from "mongoose";
+import { SQL, desc, eq, gte, inArray, or } from "drizzle-orm";
 import { z } from "zod";
-import ApartmentsModel from "../models/apartments.model";
-import BookingsModel from "../models/bookings.model";
-import CarBookingsModel from "../models/carBookings.model";
-import FavoritesModel from "../models/favorites.model";
-import GuestsModel, { Guest } from "../models/guests.model";
-import IdDocumentsModel from "../models/idDocuments.model";
-import ReviewsModel from "../models/reviews.model";
+import {
+  change,
+  contains,
+  count,
+  find,
+  findById,
+  findOne,
+  pageOf,
+} from "../db/queries";
+import ApartmentsTable from "../models/apartments.model";
+import BookingsTable from "../models/bookings.model";
+import CarBookingsTable from "../models/carBookings.model";
+import FavoritesTable from "../models/favorites.model";
+import GuestsTable, { Guest } from "../models/guests.model";
+import IdDocumentsTable from "../models/idDocuments.model";
+import ReviewsTable from "../models/reviews.model";
 import { toGuestView } from "../utils/apartmentViews";
 import { toBookingList } from "../utils/bookingViews";
 import { toStaffCarBookings } from "../utils/carViews";
@@ -21,12 +30,10 @@ import { profileBody } from "./guests.controller";
 import { toIdStatus } from "./idDocuments.controller";
 
 const PAGE_SIZE = 10;
-const escapeRegex = (text: string) =>
-  text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 const findGuest = async (req: Request) => {
   const id = objectId.safeParse(req.params.id);
-  const guest = id.success ? await GuestsModel.findById(id.data) : null;
+  const guest = id.success ? await findById(GuestsTable, id.data) : null;
   if (!guest) throw new HttpError(404, "Guest not found");
   return guest;
 };
@@ -58,36 +65,42 @@ export const getGuestsController = async (req: Request, res: Response) => {
   const totals = await guestTotals();
   const booked = totals.filter(({ bookings }) => bookings >= 1);
   const returning = totals.filter(({ bookings }) => bookings >= 2);
-  const tabs: Record<typeof tab, QueryFilter<Guest>> = {
-    all: {},
-    new: { createdAt: { $gte: month } },
-    returning: { _id: { $in: returning.map(({ _id }) => _id) } },
-    blocked: { status: "blocked" },
+  const tabs: Record<typeof tab, SQL | undefined> = {
+    all: undefined,
+    new: gte(GuestsTable.createdAt, month),
+    returning: inArray(
+      GuestsTable._id,
+      returning.map(({ _id }) => _id),
+    ),
+    blocked: eq(GuestsTable.status, "blocked"),
   };
-  const search = q && { $regex: escapeRegex(q), $options: "i" };
-  const filter: QueryFilter<Guest> = {
-    ...tabs[tab],
-    ...(search && {
-      $or: [{ fullName: search }, { email: search }, { phone: search }],
-    }),
-  };
+  const filter = [
+    tabs[tab],
+    q
+      ? or(
+          contains(GuestsTable.fullName, q),
+          contains(GuestsTable.email, q.toLowerCase()),
+          contains(GuestsTable.phone, q),
+        )
+      : undefined,
+  ];
   const [guests, total, accounts, newAccounts, idsToReview] = await Promise.all(
     [
-      GuestsModel.find(filter)
-        .sort({ lastSeenAt: -1, _id: -1 })
-        .skip((page - 1) * PAGE_SIZE)
-        .limit(PAGE_SIZE),
-      GuestsModel.countDocuments(filter),
-      GuestsModel.countDocuments(),
-      GuestsModel.countDocuments(tabs.new),
-      IdDocumentsModel.countDocuments({ status: "pending" }),
+      find(GuestsTable, filter, {
+        orderBy: [desc(GuestsTable.lastSeenAt), desc(GuestsTable._id)],
+        ...pageOf(page, PAGE_SIZE),
+      }),
+      count(GuestsTable, filter),
+      count(GuestsTable),
+      count(GuestsTable, tabs.new),
+      count(IdDocumentsTable, { status: "pending" }),
     ],
   );
-  const documents = await IdDocumentsModel.find({
-    guestId: { $in: guests.map(({ _id }) => _id) },
+  const documents = await find(IdDocumentsTable, {
+    guestId: guests.map(({ _id }) => _id),
   });
-  const totalsById = new Map(totals.map((item) => [String(item._id), item]));
-  const documentById = new Map(documents.map((d) => [String(d.guestId), d]));
+  const totalsById = new Map(totals.map((item) => [item._id, item]));
+  const documentById = new Map(documents.map((d) => [d.guestId, d]));
   res.json({
     stats: {
       accounts,
@@ -101,9 +114,9 @@ export const getGuestsController = async (req: Request, res: Response) => {
     pages: Math.ceil(total / PAGE_SIZE),
     guests: guests.map((guest) => ({
       ...account(req, guest),
-      bookings: totalsById.get(guest.id)?.bookings ?? 0,
-      totalPaid: totalsById.get(guest.id)?.paid ?? 0,
-      idStatus: documentById.get(guest.id)?.status ?? "not_uploaded",
+      bookings: totalsById.get(guest._id)?.bookings ?? 0,
+      totalPaid: totalsById.get(guest._id)?.paid ?? 0,
+      idStatus: documentById.get(guest._id)?.status ?? "not_uploaded",
     })),
   });
 };
@@ -112,11 +125,15 @@ const toProfile = async (req: Request, guest: Guest) => {
   const guestId = guest._id;
   const [stays, cars, reviews, favorites, document, [totals]] =
     await Promise.all([
-      BookingsModel.find({ guestId }).sort({ _id: -1 }),
-      CarBookingsModel.find({ guestId }).sort({ _id: -1 }),
-      ReviewsModel.find({ guestId }),
-      FavoritesModel.find({ guestId }).sort({ _id: -1 }),
-      IdDocumentsModel.findOne({ guestId }),
+      find(BookingsTable, { guestId }, { orderBy: [desc(BookingsTable._id)] }),
+      find(
+        CarBookingsTable,
+        { guestId },
+        { orderBy: [desc(CarBookingsTable._id)] },
+      ),
+      find(ReviewsTable, { guestId }),
+      find(FavoritesTable, { guestId }),
+      findOne(IdDocumentsTable, { guestId }),
       guestTotals([guestId]),
     ]);
   const confirmed = stays.filter(({ status }) => status === "confirmed");
@@ -142,8 +159,8 @@ const toProfile = async (req: Request, guest: Guest) => {
     carBookings: await toStaffCarBookings(req, cars),
     favorites: await toGuestView(
       req,
-      await ApartmentsModel.find({
-        _id: { $in: favorites.map(({ apartmentId }) => apartmentId) },
+      await find(ApartmentsTable, {
+        _id: favorites.map(({ apartmentId }) => apartmentId),
       }),
     ),
   };
@@ -164,11 +181,10 @@ export const updateGuestBody = profileBody
 // Update Guest Controller (details, notes, or blocking the account)
 export const updateGuestController = async (req: Request, res: Response) => {
   const input = updateGuestBody.parse(req.body);
-  const guest = await findGuest(req);
-  guest.set(input);
-  await guest.save();
-  if (input.status === "blocked") await endAllSessions(guest._id);
-  res.json(await toProfile(req, guest));
+  const { _id } = await findGuest(req);
+  const guest = await change(GuestsTable, { _id }, input);
+  if (input.status === "blocked") await endAllSessions(_id);
+  res.json(await toProfile(req, guest!));
 };
 
 export const deleteGuestBody = z.object({ confirmName: z.string().trim() });

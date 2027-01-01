@@ -1,5 +1,13 @@
-import { Schema, model, InferSchemaType, HydratedDocument } from "mongoose";
-import { localTextField } from "./localText";
+import {
+  index,
+  int,
+  mysqlTable,
+  text,
+  uniqueIndex,
+  varchar,
+} from "drizzle-orm/mysql-core";
+import { idColumn, json, primaryId, timestamps } from "../db/columns";
+import { LocalText } from "../utils/locale";
 
 // "What did you like?" in the app.
 export const LIKED = [
@@ -10,45 +18,39 @@ export const LIKED = [
   "appliances",
 ] as const;
 
-const ReviewsSchema = new Schema(
+const ReviewsTable = mysqlTable(
+  "reviews",
   {
+    _id: primaryId(),
     // One review for each stay.
-    bookingId: {
-      type: Schema.Types.ObjectId,
-      ref: "Bookings",
-      required: true,
-      unique: true,
-    },
-    apartmentId: {
-      type: Schema.Types.ObjectId,
-      ref: "Apartments",
-      required: true,
-      index: true,
-    },
-    guestId: {
-      type: Schema.Types.ObjectId,
-      ref: "Guests",
-      required: true,
-      index: true,
-    },
-    guestName: { type: String, required: true },
-    apartmentTitle: localTextField,
-    rating: { type: Number, min: 1, max: 5, required: true },
-    liked: [{ type: String, enum: LIKED }],
-    text: { type: String, trim: true, default: "" },
-    photoIds: [Schema.Types.ObjectId],
-    status: {
-      type: String,
-      enum: ["pending", "published", "hidden"],
-      default: "pending",
-    },
-    reply: { type: String, trim: true, default: "" },
+    bookingId: idColumn().notNull(),
+    apartmentId: idColumn().notNull(),
+    guestId: idColumn().notNull(),
+    guestName: varchar({ length: 100 }).notNull(),
+    apartmentTitle: json<LocalText>(),
+    // From 1 to 5.
+    rating: int().notNull(),
+    liked: json<(typeof LIKED)[number][]>()
+      .notNull()
+      .$defaultFn(() => []),
+    text: text().notNull().default(""),
+    photoIds: json<string[]>()
+      .notNull()
+      .$defaultFn(() => []),
+    status: varchar({ length: 10, enum: ["pending", "published", "hidden"] })
+      .notNull()
+      .default("pending"),
+    reply: text().notNull().default(""),
+    ...timestamps(),
   },
-  { timestamps: true },
+  (table) => [
+    uniqueIndex("reviews_booking").on(table.bookingId),
+    index("reviews_apartment").on(table.apartmentId, table.status),
+    index("reviews_guest").on(table.guestId),
+    index("reviews_status").on(table.status, table._id),
+  ],
 );
 
-ReviewsSchema.index({ status: 1, _id: -1 });
+export type Review = typeof ReviewsTable.$inferSelect;
 
-export type Review = HydratedDocument<InferSchemaType<typeof ReviewsSchema>>;
-
-export default model("Reviews", ReviewsSchema);
+export default ReviewsTable;

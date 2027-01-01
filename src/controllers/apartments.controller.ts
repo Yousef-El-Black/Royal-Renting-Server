@@ -1,14 +1,25 @@
 import { Request, Response } from "express";
-import { Types } from "mongoose";
+import { SQL, eq, gte } from "drizzle-orm";
 import { z } from "zod";
-import AmenitiesModel from "../models/amenities.model";
-import ApartmentsModel, { Apartment } from "../models/apartments.model";
-import BlocksModel from "../models/blocks.model";
-import BookingsModel from "../models/bookings.model";
+import {
+  change,
+  count,
+  create,
+  exists,
+  findOne,
+  pageOf,
+  remove,
+  transaction,
+  update,
+} from "../db/queries";
+import AmenitiesTable from "../models/amenities.model";
+import ApartmentsTable, { Apartment } from "../models/apartments.model";
+import BlocksTable from "../models/blocks.model";
+import BookingsTable from "../models/bookings.model";
 import { getRules } from "../models/bookingRules.model";
-import FavoritesModel from "../models/favorites.model";
-import NightsModel from "../models/nights.model";
-import AreasModel from "../models/areas.model";
+import FavoritesTable from "../models/favorites.model";
+import NightsTable from "../models/nights.model";
+import AreasTable from "../models/areas.model";
 import {
   ApartmentInput,
   createApartmentBody,
@@ -28,25 +39,38 @@ import { headerLanguage } from "../utils/locale";
 
 const PAGE_SIZE = 10;
 
-const VISIBLE = { visible: { $ne: false } };
+const VISIBLE = eq(ApartmentsTable.visible, true);
+const HIDDEN = eq(ApartmentsTable.visible, false);
 
-const findApartment = async (id: unknown, filter = {}) => {
+const findApartment = async (id: unknown, filter?: SQL) => {
   const parsed = objectId.safeParse(id);
   const apartment = parsed.success
-    ? await ApartmentsModel.findOne({ _id: parsed.data, ...filter })
+    ? await findOne(ApartmentsTable, [{ _id: parsed.data }, filter])
     : null;
   if (!apartment) throw new HttpError(404, "Apartment not found");
   return apartment;
 };
 
+const save = async (
+  _id: string,
+  changes: (current: Apartment) => Partial<Apartment>,
+) => {
+  const apartment = await change(ApartmentsTable, { _id }, changes);
+  if (!apartment) throw new HttpError(404, "Apartment not found");
+  return apartment;
+};
+
+// Guests see no difference, so the apartment doesn't count as updated.
+const saveDraft = ({ _id }: Apartment, draft: Apartment["draft"]) =>
+  save(_id, ({ updatedAt }) => ({ draft, updatedAt }));
+
 const checkReferences = async (input: ApartmentInput) => {
-  if (input.areaId && !(await AreasModel.exists({ _id: input.areaId }))) {
+  if (input.areaId && !(await exists(AreasTable, { _id: input.areaId }))) {
     throw new HttpError(400, "This area doesn't exist");
   }
-  const amenityIds = [...new Set(input.amenityIds?.map(String))];
+  const amenityIds = [...new Set(input.amenityIds)];
   if (
-    amenityIds.length !==
-    (await AmenitiesModel.countDocuments({ _id: { $in: amenityIds } }))
+    amenityIds.length !== (await count(AmenitiesTable, { _id: amenityIds }))
   ) {
     throw new HttpError(400, "One of the amenities doesn't exist");
   }
@@ -57,40 +81,40 @@ const checkReferences = async (input: ApartmentInput) => {
   }
 };
 
-// Changes only the languages and fields that were sent.
-const applyInput = (
-  apartment: Apartment,
-  input: ApartmentInput,
+// The new values of the columns that were sent. Inside the details and the
+// guide, only the languages and fields that were sent change.
+const toChanges = (
+  apartment: Pick<Apartment, "details" | "checkInGuide">,
+  { details, checkInGuide, ...fields }: ApartmentInput,
   locale: string,
-) => {
-  const { details, checkInGuide, ...fields } = input;
-  apartment.set(fields);
+): Partial<Apartment> => {
+  const changes: Partial<Apartment> = { ...fields };
   if (checkInGuide) {
-    Object.entries(checkInGuide).forEach(([key, value]) =>
-      apartment.set(`checkInGuide.${key}`, value),
-    );
+    changes.checkInGuide = { ...apartment.checkInGuide, ...checkInGuide };
   }
-  if (!details) return;
+  if (!details) return changes;
+  const merged = [...apartment.details];
   // The header decides the language of a single object, and "lang" that of a list.
   const items = Array.isArray(details)
     ? details
     : [{ ...details, lang: locale }];
   items.forEach((item) => {
     const lang = item.lang ?? locale;
-    const existing = apartment.details.find((saved) => saved.lang === lang);
-    if (existing) {
-      existing.set({ ...item, lang });
+    const index = merged.findIndex((saved) => saved.lang === lang);
+    if (index >= 0) {
+      merged[index] = { ...merged[index], ...item, lang };
       return;
     }
     // The address is the same place in every language, so one is enough.
-    const address = item.address ?? apartment.details[0]?.address;
+    const address = item.address ?? merged[0]?.address;
     if (!address) throw new HttpError(400, "The address is required");
-    apartment.details.push({ ...item, lang, address });
+    merged.push({ rules: [], ...item, lang, address });
   });
+  return { ...changes, details: merged };
 };
 
 const photoIds = (apartment: Apartment) =>
-  apartment.photos.map((photo) => photo.imageId as Types.ObjectId);
+  apartment.photos.map(({ imageId }) => imageId);
 
 const draftInput = (apartment: Apartment) =>
   (apartment.draft?.changes ?? {}) as ApartmentInput;
@@ -98,24 +122,13 @@ const draftInput = (apartment: Apartment) =>
 const draftPhotoIds = (apartment: Apartment) =>
   (draftInput(apartment).photos ?? []).map(({ imageId }) => imageId);
 
-// The apartment as it would be after publishing. It is never saved.
-const withChanges = (
-  apartment: Apartment,
-  input: ApartmentInput,
-  locale: string,
-): Apartment => {
-  const copy = ApartmentsModel.hydrate(apartment.toObject());
-  applyInput(copy, input, locale);
-  return copy;
-};
-
-// Ignores the order of the fields, empty ones, and the database's own ids.
+// Ignores the order of the fields and empty ones.
 const comparable = (value: unknown) =>
   JSON.stringify(value ?? null, (_key, item) =>
     item && typeof item === "object" && !Array.isArray(item)
       ? Object.fromEntries(
           Object.entries(item)
-            .filter(([name, inner]) => name !== "_id" && inner != null)
+            .filter(([, inner]) => inner != null)
             .sort(([a], [b]) => a.localeCompare(b)),
         )
       : item,
@@ -128,12 +141,18 @@ export const createApartmentController = async (
 ) => {
   const input = createApartmentBody.parse(req.body);
   await checkReferences(input);
-  const apartment = new ApartmentsModel({
+  const { details: _details, checkInGuide: _guide, ...fields } = input;
+  const original = {
+    details: [],
+    checkInGuide: { enabled: true, wifiName: "", wifiPassword: "" },
+  };
+  const apartment = await create(ApartmentsTable, {
+    ...original,
+    ...fields,
+    ...toChanges(original, input, headerLanguage(req)),
     // New apartments go last in the app until staff reorder them.
-    sortOrder: await ApartmentsModel.countDocuments(),
+    sortOrder: await count(ApartmentsTable),
   });
-  applyInput(apartment, input, headerLanguage(req));
-  await apartment.save();
   res.status(201).json({
     message: "Apartment created successfully",
     apartment: toStaffView(req, apartment),
@@ -146,12 +165,8 @@ export const getAllApartmentsController = async (
   res: Response,
 ) => {
   const query = searchQuery.parse(req.query);
-  const filter = { ...(await buildFilter(query)), ...VISIBLE };
-  const apartments = await findApartments(
-    filter,
-    { ...query, page: 1 },
-    Number.MAX_SAFE_INTEGER,
-  );
+  const filter = [...(await buildFilter(query)), VISIBLE];
+  const apartments = await findApartments(filter, query, {});
   res.json(await toGuestView(req, apartments));
 };
 
@@ -162,7 +177,11 @@ export const getApartmentsByPageController = async (
 ) => {
   const parsedPage = Number(req.query.page);
   const page = Number.isInteger(parsedPage) && parsedPage > 0 ? parsedPage : 1;
-  const apartments = await findApartments(VISIBLE, { page }, PAGE_SIZE);
+  const apartments = await findApartments(
+    [VISIBLE],
+    {},
+    pageOf(page, PAGE_SIZE),
+  );
   res.json(await toGuestView(req, apartments));
 };
 
@@ -173,10 +192,10 @@ export const searchApartmentsController = async (
 ) => {
   const query = searchQuery.parse(req.query);
   const limit = query.limit ?? PAGE_SIZE;
-  const filter = { ...(await buildFilter(query)), ...VISIBLE };
+  const filter = [...(await buildFilter(query)), VISIBLE];
   const [apartments, total] = await Promise.all([
-    findApartments(filter, query, limit),
-    ApartmentsModel.countDocuments(filter),
+    findApartments(filter, query, pageOf(query.page ?? 1, limit)),
+    count(ApartmentsTable, filter),
   ]);
   res.json({
     total,
@@ -208,7 +227,7 @@ export const quoteApartmentController = async (req: Request, res: Response) => {
   const apartment = await findApartment(req.params.id, VISIBLE);
   const rules = await getRules();
   checkStay(apartment, rules, { checkIn, checkOut, guests });
-  const taken = await takenNights([apartment._id], checkIn, checkOut);
+  const taken = await takenNights(apartment._id, checkIn, checkOut);
   if (taken.length) {
     throw new HttpError(409, "The apartment isn't free on these dates");
   }
@@ -238,7 +257,7 @@ export const getAvailabilityController = async (
     throw new HttpError(400, "Choose a period of 1 to 400 days");
   }
   const apartment = await findApartment(req.params.id, VISIBLE);
-  const taken = await takenNights([apartment._id], from, to);
+  const taken = await takenNights(apartment._id, from, to);
   res.json({
     from,
     to,
@@ -260,16 +279,15 @@ export const manageApartmentsController = async (
   const { status } = manageApartmentsQuery.parse(req.query);
   const limit = query.limit ?? PAGE_SIZE;
   const filter = await buildFilter(query);
-  const hidden = { visible: false };
   const shown =
     status === "all"
       ? filter
-      : { ...filter, ...(status === "live" ? VISIBLE : hidden) };
+      : [...filter, status === "live" ? VISIBLE : HIDDEN];
   const [apartments, total, all, hiddenCount] = await Promise.all([
-    findApartments(shown, query, limit),
-    ApartmentsModel.countDocuments(shown),
-    ApartmentsModel.countDocuments(),
-    ApartmentsModel.countDocuments(hidden),
+    findApartments(shown, query, pageOf(query.page ?? 1, limit)),
+    count(ApartmentsTable, shown),
+    count(ApartmentsTable),
+    count(ApartmentsTable, HIDDEN),
   ]);
   res.json({
     counts: { all, live: all - hiddenCount, hidden: hiddenCount },
@@ -291,11 +309,10 @@ export const manageApartmentController = async (
     res.json(view);
     return;
   }
-  const edited = withChanges(
-    apartment,
-    draftInput(apartment),
-    headerLanguage(req),
-  );
+  const edited = {
+    ...apartment,
+    ...toChanges(apartment, draftInput(apartment), headerLanguage(req)),
+  };
   res.json({
     ...view,
     draft: { ...view.draft, apartment: toStaffView(req, edited) },
@@ -310,11 +327,11 @@ export const orderApartmentsController = async (
   res: Response,
 ) => {
   const { ids } = orderApartmentsBody.parse(req.body);
-  await ApartmentsModel.bulkWrite(
-    ids.map((_id, sortOrder) => ({
-      updateOne: { filter: { _id }, update: { $set: { sortOrder } } },
-    })),
-  );
+  await transaction(async (tx) => {
+    for (const [sortOrder, _id] of ids.entries()) {
+      await update(ApartmentsTable, { _id }, { sortOrder }, tx);
+    }
+  });
   res.json({ message: "Order saved" });
 };
 
@@ -324,13 +341,12 @@ export const updateApartmentController = async (
   res: Response,
 ) => {
   const input = updateApartmentBody.parse(req.body);
-  const apartment = await findApartment(req.params.id);
+  const old = await findApartment(req.params.id);
   await checkReferences(input);
-  const oldPhotos = photoIds(apartment);
-  applyInput(apartment, input, headerLanguage(req));
-  await apartment.save();
-  const kept = new Set(photoIds(apartment).map(String));
-  await deleteUnusedImages(oldPhotos.filter((id) => !kept.has(String(id))));
+  const apartment = await save(old._id, (current) =>
+    toChanges(current, input, headerLanguage(req)),
+  );
+  await deleteUnusedImages(photoIds(old));
   res.json({
     message: "Apartment updated successfully",
     apartment: toStaffView(req, apartment),
@@ -346,26 +362,28 @@ export const saveApartmentDraftController = async (
   const apartment = await findApartment(req.params.id);
   await checkReferences(input);
   const oldPhotos = draftPhotoIds(apartment);
-  const edited = withChanges(apartment, input, headerLanguage(req));
+  const edited = toChanges(apartment, input, headerLanguage(req));
   // Unchanged fields stay out, so publishing doesn't undo what others change
   // in the meantime, such as hiding the apartment from the list.
   const changes: Record<string, unknown> = {};
   for (const key of Object.keys(input) as (keyof ApartmentInput)[]) {
-    if (comparable(edited.get(key)) === comparable(apartment.get(key))) {
+    if (comparable(edited[key]) === comparable(apartment[key])) {
       continue;
     }
     // Saved with its languages, as the header can differ when publishing.
-    changes[key] =
-      key === "details" ? edited.toObject().details : input[key];
+    changes[key] = key === "details" ? edited.details : input[key];
   }
-  apartment.draft = Object.keys(changes).length
-    ? { changes, savedBy: req.staff!.name, savedAt: new Date() }
-    : undefined;
-  await apartment.save({ timestamps: false });
+  const savedAt = new Date().toISOString();
+  const saved = await saveDraft(
+    apartment,
+    Object.keys(changes).length
+      ? { changes, savedBy: req.staff!.name, savedAt }
+      : null,
+  );
   await deleteUnusedImages(oldPhotos);
   res.json({
     message: "Draft saved",
-    draft: toStaffView(req, apartment).draft,
+    draft: toStaffView(req, saved).draft,
   });
 };
 
@@ -374,16 +392,16 @@ export const publishApartmentDraftController = async (
   req: Request,
   res: Response,
 ) => {
-  const apartment = await findApartment(req.params.id);
-  if (!apartment.draft) throw new HttpError(404, "There is no draft to publish");
-  const input = draftInput(apartment);
+  const old = await findApartment(req.params.id);
+  if (!old.draft) throw new HttpError(404, "There is no draft to publish");
+  const input = draftInput(old);
   // An amenity or area can be deleted after the draft was saved.
   await checkReferences(input);
-  const oldPhotos = photoIds(apartment);
-  applyInput(apartment, input, headerLanguage(req));
-  apartment.draft = undefined;
-  await apartment.save();
-  await deleteUnusedImages(oldPhotos);
+  const apartment = await save(old._id, (current) => ({
+    ...toChanges(current, input, headerLanguage(req)),
+    draft: null,
+  }));
+  await deleteUnusedImages(photoIds(old));
   res.json({
     message: "Apartment updated successfully",
     apartment: toStaffView(req, apartment),
@@ -397,8 +415,7 @@ export const discardApartmentDraftController = async (
 ) => {
   const apartment = await findApartment(req.params.id);
   const oldPhotos = draftPhotoIds(apartment);
-  apartment.draft = undefined;
-  await apartment.save({ timestamps: false });
+  await saveDraft(apartment, null);
   await deleteUnusedImages(oldPhotos);
   res.json({ message: "Draft discarded" });
 };
@@ -409,21 +426,20 @@ export const deleteApartmentController = async (
   res: Response,
 ) => {
   const apartment = await findApartment(req.params.id);
-  const busy = await BookingsModel.exists({
-    apartmentId: apartment._id,
-    status: { $in: ["awaiting_payment", "confirmed"] },
-    checkOut: { $gte: todayInCairo() },
-  });
+  const busy = await exists(BookingsTable, [
+    { apartmentId: apartment._id, status: ["awaiting_payment", "confirmed"] },
+    gte(BookingsTable.checkOut, todayInCairo()),
+  ]);
   if (busy) {
     throw new HttpError(
       409,
       "This apartment has upcoming bookings. Hide it or pause bookings instead",
     );
   }
-  await apartment.deleteOne();
-  await FavoritesModel.deleteMany({ apartmentId: apartment._id });
-  await BlocksModel.deleteMany({ apartmentId: apartment._id });
-  await NightsModel.deleteMany({ apartmentId: apartment._id });
+  await remove(ApartmentsTable, { _id: apartment._id });
+  await remove(FavoritesTable, { apartmentId: apartment._id });
+  await remove(BlocksTable, { apartmentId: apartment._id });
+  await remove(NightsTable, { apartmentId: apartment._id });
   await deleteUnusedImages([
     ...photoIds(apartment),
     ...draftPhotoIds(apartment),

@@ -1,5 +1,6 @@
-import { Schema, model, InferSchemaType } from "mongoose";
-import { localTextField } from "./localText";
+import { int, mysqlTable, varchar } from "drizzle-orm/mysql-core";
+import { exactText, json, timestamps } from "../db/columns";
+import { LocalText } from "../utils/locale";
 
 export const TEXT_SECTIONS = [
   "welcome",
@@ -14,23 +15,21 @@ export const TEXT_SECTIONS = [
 ] as const;
 
 // Every word in the app. The list itself comes from the app, by import.
-const AppTextsSchema = new Schema(
-  {
-    // The key in the app's code, such as "booking.continue".
-    _id: { type: String, required: true },
-    section: { type: String, enum: TEXT_SECTIONS, required: true },
-    // Where it shows, as in "Book button" on the "Apartment page".
-    name: { type: String, required: true },
-    place: { type: String, default: "" },
-    sortOrder: { type: Number, default: 0 },
-    original: localTextField,
-    published: localTextField,
-    // Exists only while a change waits to be published.
-    draft: localTextField,
-  },
-  { timestamps: true },
-);
+const AppTextsTable = mysqlTable("app_texts", {
+  // The key in the app's code, such as "booking.continue".
+  _id: exactText("id", { length: 100 }).primaryKey(),
+  section: varchar({ length: 20, enum: TEXT_SECTIONS }).notNull(),
+  // Where it shows, as in "Book button" on the "Apartment page".
+  name: varchar({ length: 100 }).notNull(),
+  place: varchar({ length: 100 }).notNull().default(""),
+  sortOrder: int().notNull().default(0),
+  original: json<LocalText>(),
+  published: json<LocalText>(),
+  // Exists only while a change waits to be published.
+  draft: json<LocalText>(),
+  ...timestamps(),
+});
 
-export type AppText = InferSchemaType<typeof AppTextsSchema>;
+export type AppText = typeof AppTextsTable.$inferSelect;
 
-export default model("AppTexts", AppTextsSchema);
+export default AppTextsTable;

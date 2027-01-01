@@ -1,5 +1,4 @@
 import { Request, Response } from "express";
-import { Types } from "mongoose";
 import {
   CONTENT,
   CONTENT_KEYS,
@@ -8,10 +7,11 @@ import {
   WITHOUT_DRAFT,
 } from "../config/content";
 import { RULE_TOKENS } from "../config/ruleTokens";
+import { create, findById, update, upsert } from "../db/queries";
 import { can } from "../middleware/auth";
 import { getRules } from "../models/bookingRules.model";
-import ContentModel from "../models/content.model";
-import PolicyVersionsModel from "../models/policyVersions.model";
+import ContentTable from "../models/content.model";
+import PolicyVersionsTable from "../models/policyVersions.model";
 import {
   checkImages,
   contentImages,
@@ -30,6 +30,8 @@ export const getAppContentController = async (req: Request, res: Response) => {
   res.json(await toAppContent(req, requestLanguage(req)));
 };
 
+const NO_DRAFT = { draft: null, draftBy: null, draftAt: null };
+
 const readKey = (req: Request): ContentKey => {
   const key = CONTENT_KEYS.find((item) => item === req.params.key);
   if (!key) throw new HttpError(404, "This page doesn't exist");
@@ -41,7 +43,7 @@ const readKey = (req: Request): ContentKey => {
 };
 
 const respond = async (key: ContentKey, res: Response) => {
-  const saved = await ContentModel.findById(key).lean();
+  const saved = await findById(ContentTable, key);
   const published = saved?.published ?? originalContent(key);
   res.json({
     key,
@@ -62,16 +64,12 @@ const respond = async (key: ContentKey, res: Response) => {
 
 // Photos that were in the old content and are in no other place now.
 const cleanUp = (...old: unknown[]) =>
-  deleteUnusedImages(
-    [...new Set(old.flatMap(contentImages))].map(
-      (id) => new Types.ObjectId(id),
-    ),
-  );
+  deleteUnusedImages([...new Set(old.flatMap(contentImages))]);
 
 type Policies = ContentOf<"policies">;
 type PublishedPolicies = {
   askToAcceptAgain: boolean;
-  items: (Policies["items"][number] & { updatedAt?: Date | null })[];
+  items: (Policies["items"][number] & { updatedAt?: Date | string | null })[];
 };
 
 type Words = Record<string, string>;
@@ -111,35 +109,31 @@ const publish = async (
   content: unknown,
   staffName: string,
 ) => {
-  const saved = await ContentModel.findById(key).lean();
+  const saved = await findById(ContentTable, key);
   const now = new Date();
   let published = content;
   let newVersion = false;
   if (key === "policies") {
     const { changed, policies } = datePolicies(
       content as Policies,
-      saved?.published ?? originalContent("policies"),
+      (saved?.published ?? originalContent("policies")) as PublishedPolicies,
       now,
     );
     published = policies;
     newVersion = changed && policies.askToAcceptAgain;
   }
-  const updated = await ContentModel.findByIdAndUpdate(
-    key,
-    {
-      $set: {
-        published,
-        publishedBy: staffName,
-        publishedAt: now,
-        version: (saved?.version ?? 1) + (newVersion ? 1 : 0),
-      },
-      $unset: { draft: 1, draftBy: 1, draftAt: 1 },
-    },
-    { upsert: true, returnDocument: "after" },
-  );
+  const version = (saved?.version ?? 1) + (newVersion ? 1 : 0);
+  const changes = {
+    published,
+    publishedBy: staffName,
+    publishedAt: now,
+    version,
+    ...NO_DRAFT,
+  };
+  await upsert(ContentTable, { _id: key, ...changes }, changes);
   if (key === "policies") {
-    await PolicyVersionsModel.create({
-      version: updated.version,
+    await create(PolicyVersionsTable, {
+      version,
       policies: published,
       publishedAt: now,
       publishedBy: staffName,
@@ -162,11 +156,9 @@ export const saveContentController = async (req: Request, res: Response) => {
   if (WITHOUT_DRAFT.includes(key)) {
     await publish(key, content, staffName);
   } else {
-    const old = await ContentModel.findByIdAndUpdate(
-      key,
-      { $set: { draft: content, draftBy: staffName, draftAt: new Date() } },
-      { upsert: true, returnDocument: "before" },
-    );
+    const old = await findById(ContentTable, key);
+    const draft = { draft: content, draftBy: staffName, draftAt: new Date() };
+    await upsert(ContentTable, { _id: key, ...draft }, draft);
     await cleanUp(old?.draft);
   }
   await respond(key, res);
@@ -175,7 +167,7 @@ export const saveContentController = async (req: Request, res: Response) => {
 // Publish Content Controller
 export const publishContentController = async (req: Request, res: Response) => {
   const key = readKey(req);
-  const saved = await ContentModel.findById(key).lean();
+  const saved = await findById(ContentTable, key);
   if (!saved?.draft) throw new HttpError(409, "There is nothing to publish");
   await publish(key, saved.draft, req.staff!.name);
   await respond(key, res);
@@ -184,11 +176,8 @@ export const publishContentController = async (req: Request, res: Response) => {
 // Delete Draft Controller
 export const deleteDraftController = async (req: Request, res: Response) => {
   const key = readKey(req);
-  const old = await ContentModel.findByIdAndUpdate(
-    key,
-    { $unset: { draft: 1, draftBy: 1, draftAt: 1 } },
-    { returnDocument: "before" },
-  );
+  const old = await findById(ContentTable, key);
+  await update(ContentTable, { _id: key }, NO_DRAFT);
   await cleanUp(old?.draft);
   await respond(key, res);
 };
