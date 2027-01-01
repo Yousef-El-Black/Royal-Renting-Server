@@ -1,6 +1,8 @@
+import { desc } from "drizzle-orm";
 import { Request, Response } from "express";
-import ApartmentsModel from "../models/apartments.model";
-import FavoritesModel from "../models/favorites.model";
+import { exists, find, remove, upsert } from "../db/queries";
+import ApartmentsTable from "../models/apartments.model";
+import FavoritesTable from "../models/favorites.model";
 import { toGuestView } from "../utils/apartmentViews";
 import { HttpError } from "../utils/httpError";
 import { objectId } from "../utils/objectId";
@@ -13,39 +15,34 @@ const readId = (req: Request) => {
 
 // Get My Favorites Controller (last saved first)
 export const getFavoritesController = async (req: Request, res: Response) => {
-  const saved = await FavoritesModel.find({ guestId: req.guest!._id }).sort({
-    _id: -1,
+  const saved = await find(
+    FavoritesTable,
+    { guestId: req.guest!._id },
+    { orderBy: [desc(FavoritesTable._id)] },
+  );
+  const order = saved.map((favorite) => favorite.apartmentId);
+  const apartments = await find(ApartmentsTable, {
+    _id: order,
+    visible: true,
   });
-  const apartments = await ApartmentsModel.find({
-    _id: { $in: saved.map((favorite) => favorite.apartmentId) },
-    visible: { $ne: false },
-  });
-  const order = saved.map((favorite) => String(favorite.apartmentId));
-  apartments.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+  apartments.sort((a, b) => order.indexOf(a._id) - order.indexOf(b._id));
   res.json(await toGuestView(req, apartments));
 };
 
 // Save Favorite Controller
 export const addFavoriteController = async (req: Request, res: Response) => {
   const apartmentId = readId(req);
-  const exists = await ApartmentsModel.exists({
-    _id: apartmentId,
-    visible: { $ne: false },
-  });
-  if (!exists) throw new HttpError(404, "Apartment not found");
-  const favorite = { guestId: req.guest!._id, apartmentId };
-  try {
-    await FavoritesModel.updateOne(favorite, {}, { upsert: true });
-  } catch (err) {
-    // Two quick taps on the heart. It is saved either way.
-    if ((err as { code?: number }).code !== 11000) throw err;
+  if (!(await exists(ApartmentsTable, { _id: apartmentId, visible: true }))) {
+    throw new HttpError(404, "Apartment not found");
   }
+  // Saving it again, as with two quick taps on the heart, changes nothing.
+  await upsert(FavoritesTable, { guestId: req.guest!._id, apartmentId }, {});
   res.json({ favorite: true });
 };
 
 // Remove Favorite Controller
 export const removeFavoriteController = async (req: Request, res: Response) => {
-  await FavoritesModel.deleteOne({
+  await remove(FavoritesTable, {
     guestId: req.guest!._id,
     apartmentId: readId(req),
   });

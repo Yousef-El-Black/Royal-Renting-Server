@@ -1,17 +1,17 @@
-import { Schema, model, InferSchemaType, HydratedDocument } from "mongoose";
+import { boolean, double, mysqlTable, varchar } from "drizzle-orm/mysql-core";
+import { primaryId, timestamps } from "../db/columns";
 
-const DriversSchema = new Schema(
-  {
-    name: { type: String, required: true, trim: true },
-    phone: { type: String, required: true, trim: true },
-    // Last valid day, as "YYYY-MM-DD".
-    licenceValidUntil: { type: String, required: true },
-    rating: Number,
-    active: { type: Boolean, default: true },
-  },
-  { timestamps: true },
-);
+const DriversTable = mysqlTable("drivers", {
+  _id: primaryId(),
+  name: varchar({ length: 100 }).notNull(),
+  phone: varchar({ length: 30 }).notNull(),
+  // Last valid day, as "YYYY-MM-DD".
+  licenceValidUntil: varchar({ length: 10 }).notNull(),
+  rating: double(),
+  active: boolean().notNull().default(true),
+  ...timestamps(),
+});
 
-export type Driver = HydratedDocument<InferSchemaType<typeof DriversSchema>>;
+export type Driver = typeof DriversTable.$inferSelect;
 
-export default model("Drivers", DriversSchema);
+export default DriversTable;

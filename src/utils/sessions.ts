@@ -1,7 +1,8 @@
 import jwt from "jsonwebtoken";
-import { Types } from "mongoose";
+import { gt } from "drizzle-orm";
 import { config } from "../config";
-import SessionsModel from "../models/sessions.model";
+import { change, create, findOne, remove } from "../db/queries";
+import SessionsTable from "../models/sessions.model";
 import { hashToken, randomToken } from "./crypto";
 import { HttpError } from "./httpError";
 
@@ -38,11 +39,11 @@ const expiry = (ttlSeconds: number) => new Date(Date.now() + ttlSeconds * 1000);
 
 export const startSession = async (
   type: AccountType,
-  accountId: Types.ObjectId,
+  accountId: string,
   ttlSeconds: number,
 ) => {
   const refreshToken = randomToken();
-  const session = await SessionsModel.create({
+  const session = await create(SessionsTable, {
     accountType: type,
     accountId,
     tokenHash: hashToken(refreshToken),
@@ -50,7 +51,7 @@ export const startSession = async (
     expiresAt: expiry(ttlSeconds),
   });
   return {
-    accessToken: signAccessToken(type, String(accountId), session.id),
+    accessToken: signAccessToken(type, accountId, session._id),
     refreshToken,
     expiresInSeconds: ACCESS_TTL_SECONDS,
   };
@@ -58,34 +59,32 @@ export const startSession = async (
 
 export const refreshSession = async (oldToken: string) => {
   const oldHash = hashToken(oldToken);
-  const current = await SessionsModel.findOne({
-    tokenHash: oldHash,
-    expiresAt: { $gt: new Date() },
-  });
+  const current = await findOne(SessionsTable, [
+    { tokenHash: oldHash },
+    gt(SessionsTable.expiresAt, new Date()),
+  ]);
   const refreshToken = randomToken();
   const session =
     current &&
-    (await SessionsModel.findOneAndUpdate(
+    (await change(
+      SessionsTable,
       { _id: current._id, tokenHash: oldHash },
       {
-        $set: {
-          tokenHash: hashToken(refreshToken),
-          previousTokenHash: oldHash,
-          expiresAt: expiry(current.ttlSeconds),
-        },
+        tokenHash: hashToken(refreshToken),
+        previousTokenHash: oldHash,
+        expiresAt: expiry(current.ttlSeconds),
       },
-      { returnDocument: "after" },
     ));
   if (!session) {
     // A replaced token used again may be a stolen copy, so end that session.
-    await SessionsModel.deleteOne({ previousTokenHash: oldHash });
+    await remove(SessionsTable, { previousTokenHash: oldHash });
     throw new HttpError(401, "Please sign in again");
   }
   return {
     accessToken: signAccessToken(
       session.accountType,
-      String(session.accountId),
-      session.id,
+      session.accountId,
+      session._id,
     ),
     refreshToken,
     expiresInSeconds: ACCESS_TTL_SECONDS,
@@ -93,10 +92,10 @@ export const refreshSession = async (oldToken: string) => {
 };
 
 export const endSession = (refreshToken: string) =>
-  SessionsModel.deleteOne({ tokenHash: hashToken(refreshToken) });
+  remove(SessionsTable, { tokenHash: hashToken(refreshToken) });
 
-export const endAllSessions = (accountId: Types.ObjectId) =>
-  SessionsModel.deleteMany({ accountId });
+export const endAllSessions = (accountId: string) =>
+  remove(SessionsTable, { accountId });
 
 const CHALLENGE_TTL_SECONDS = 10 * 60;
 

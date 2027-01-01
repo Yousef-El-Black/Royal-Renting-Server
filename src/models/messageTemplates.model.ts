@@ -1,17 +1,16 @@
-import { Schema, model, InferSchemaType } from "mongoose";
-import { localTextField } from "./localText";
+import { mysqlTable, varchar } from "drizzle-orm/mysql-core";
+import { json, timestamps } from "../db/columns";
+import { LocalText } from "../utils/locale";
 
 // Only what was changed in the dashboard. The rest is in config/messages.ts.
-const MessageTemplatesSchema = new Schema(
-  {
-    // The key of the message, such as "booking_confirmed".
-    _id: { type: String, required: true },
-    app: { on: Boolean, title: localTextField, body: localTextField },
-    email: { on: Boolean, subject: localTextField, body: localTextField },
-  },
-  { timestamps: true },
-);
+const MessageTemplatesTable = mysqlTable("message_templates", {
+  // The key of the message, such as "booking_confirmed".
+  _id: varchar("id", { length: 50 }).primaryKey(),
+  app: json<{ on?: boolean; title?: LocalText; body?: LocalText }>(),
+  email: json<{ on?: boolean; subject?: LocalText; body?: LocalText }>(),
+  ...timestamps(),
+});
 
-export type MessageTemplate = InferSchemaType<typeof MessageTemplatesSchema>;
+export type MessageTemplate = typeof MessageTemplatesTable.$inferSelect;
 
-export default model("MessageTemplates", MessageTemplatesSchema);
+export default MessageTemplatesTable;

@@ -1,15 +1,5 @@
-import { MongoMemoryServer } from "mongodb-memory-server";
-import mongoose from "mongoose";
 import request from "supertest";
-import {
-  afterAll,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  vi,
-} from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const email = vi.hoisted(() => ({
   sendSignInCode: vi.fn(),
@@ -18,15 +8,16 @@ const email = vi.hoisted(() => ({
 }));
 vi.mock("../src/utils/email", () => email);
 
+import { count, create, findOne, update } from "../src/db/queries";
 import app from "../src/app";
-import ApartmentsModel from "../src/models/apartments.model";
-import GuestsModel from "../src/models/guests.model";
-import SignInCodesModel from "../src/models/signInCodes.model";
-import StaffModel from "../src/models/staff.model";
+import ApartmentsTable from "../src/models/apartments.model";
+import GuestsTable from "../src/models/guests.model";
+import SignInCodesTable from "../src/models/signInCodes.model";
+import StaffTable from "../src/models/staff.model";
 import { createPasswordToken } from "../src/utils/staffPasswords";
+import { clearTables } from "./helpers";
 
 const PASSWORD = "a-long-password";
-let mongo: MongoMemoryServer;
 let ip = 0;
 
 // Each test calls from its own address, so the limit per IP doesn't mix them.
@@ -48,7 +39,7 @@ const signInGuest = async (address: string) => {
 };
 
 const createStaff = async (role: string, address = `${role}@example.com`) => {
-  const staff = await StaffModel.create({ name: role, email: address, role });
+  const staff = await create(StaffTable, { name: role, email: address, role });
   const token = await createPasswordToken(staff, 60);
   await post("/auth/staff/set-password", { token, password: PASSWORD });
   return staff;
@@ -66,23 +57,10 @@ const signInStaff = async (role: string, extra = {}) => {
   });
 };
 
-beforeAll(async () => {
-  mongo = await MongoMemoryServer.create();
-  await mongoose.connect(mongo.getUri());
-  await Promise.all(Object.values(mongoose.models).map((m) => m.init()));
-});
-
-afterAll(async () => {
-  await mongoose.disconnect();
-  await mongo?.stop();
-});
-
 beforeEach(async () => {
   ip += 1;
   vi.clearAllMocks();
-  await Promise.all(
-    Object.values(mongoose.models).map((m) => m.deleteMany({})),
-  );
+  await clearTables();
 });
 
 describe("Guest sign-in", () => {
@@ -112,7 +90,7 @@ describe("Guest sign-in", () => {
       email: "guest@example.com",
       profileComplete: false,
     });
-    expect(await GuestsModel.countDocuments()).toBe(1);
+    expect(await count(GuestsTable)).toBe(1);
   });
 
   it("completes the profile and ignores fields the guest can't set", async () => {
@@ -133,7 +111,7 @@ describe("Guest sign-in", () => {
       offersOptIn: true,
       profileComplete: true,
     });
-    expect((await GuestsModel.findOne())!.status).toBe("active");
+    expect((await findOne(GuestsTable))!.status).toBe("active");
   });
 
   it("stops after 5 wrong codes, even when they arrive together", async () => {
@@ -169,7 +147,7 @@ describe("Guest sign-in", () => {
 
   it("rejects an expired code", async () => {
     await post("/auth/guest/code", { email: "guest@example.com" });
-    await SignInCodesModel.updateOne({}, { expiresAt: new Date(0) });
+    await update(SignInCodesTable, {}, { expiresAt: new Date(0) });
     const res = await post("/auth/guest/verify", {
       email: "guest@example.com",
       code: lastCode(),
@@ -185,10 +163,10 @@ describe("Guest sign-in", () => {
     expect(early.body.retryAfterSeconds).toBeLessThanOrEqual(60);
 
     const past = new Date(Date.now() - 61_000);
-    await SignInCodesModel.updateOne({}, { lastSentAt: past });
+    await update(SignInCodesTable, {}, { lastSentAt: past });
     expect((await send()).status).toBe(200);
 
-    await SignInCodesModel.updateOne({}, { lastSentAt: past, sentCount: 10 });
+    await update(SignInCodesTable, {}, { lastSentAt: past, sentCount: 10 });
     const capped = await send();
     expect(capped.status).toBe(429);
     expect(capped.body.retryAfterSeconds).toBeGreaterThan(3600);
@@ -204,7 +182,7 @@ describe("Guest sign-in", () => {
 
   it("locks out a blocked guest who is already signed in", async () => {
     const { body } = await signInGuest("guest@example.com");
-    await GuestsModel.updateOne({}, { status: "blocked" });
+    await update(GuestsTable, {}, { status: "blocked" });
     const res = await request(app)
       .get("/api/guests/me")
       .set(bearer(body.accessToken));
@@ -316,7 +294,7 @@ describe("Staff", () => {
     const token = (await signInStaff("accountant")).body.accessToken;
 
     const disabled = await request(app)
-      .patch(`/api/staff/${member.id}`)
+      .patch(`/api/staff/${member._id}`)
       .set(bearer(admin))
       .send({ status: "disabled" });
     expect(disabled.status).toBe(200);
@@ -324,7 +302,7 @@ describe("Staff", () => {
     expect(res.status).toBe(401);
 
     const own = await request(app)
-      .patch(`/api/staff/${adminAccount.id}`)
+      .patch(`/api/staff/${adminAccount._id}`)
       .set(bearer(admin))
       .send({ role: "accountant" });
     expect(own.status).toBe(400);
@@ -375,7 +353,7 @@ describe("Existing routes", () => {
     expect((await request(app).get(path)).status).toBe(200);
     expect((await request(app).put(path).send({ price: 1 })).status).toBe(401);
     expect((await request(app).delete(path)).status).toBe(401);
-    expect(await ApartmentsModel.countDocuments()).toBe(1);
+    expect(await count(ApartmentsTable)).toBe(1);
     expect((await post("/preferences/onboarding", {})).status).toBe(401);
     expect(
       (await request(app).delete(`/api/preferences/onboarding/${id}`)).status,

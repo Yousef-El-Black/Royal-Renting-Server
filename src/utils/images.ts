@@ -1,21 +1,18 @@
 import { Request } from "express";
-import mongoose, { Types } from "mongoose";
+import { or } from "drizzle-orm";
 import sharp from "sharp";
-import ApartmentsModel from "../models/apartments.model";
-import CarsModel from "../models/cars.model";
-import ContentModel from "../models/content.model";
-import GuestsModel from "../models/guests.model";
-import PreferencesModel from "../models/preferences.model";
-import ReviewsModel from "../models/reviews.model";
+import { contains, create, exists, findById, remove } from "../db/queries";
+import ApartmentsTable from "../models/apartments.model";
+import CarsTable from "../models/cars.model";
+import ContentTable from "../models/content.model";
+import GuestsTable from "../models/guests.model";
+import ImagesTable from "../models/images.model";
+import OnboardingTable from "../models/preferences.model";
+import ReviewsTable from "../models/reviews.model";
 import { HttpError } from "./httpError";
 
-// Photos are kept in MongoDB (GridFS), because hosting disks can be wiped on
-// every deploy. To move them to a storage service, change only this file.
-const bucket = () => {
-  const { db } = mongoose.connection;
-  if (!db) throw new HttpError(503, "The database is not connected");
-  return new mongoose.mongo.GridFSBucket(db, { bucketName: "images" });
-};
+// Photos are kept in the database, because hosting disks can be wiped on every
+// deploy. To move them to a storage service, change only this file.
 
 export const toWebp = async (file: Buffer) => {
   try {
@@ -35,45 +32,36 @@ export const toWebp = async (file: Buffer) => {
   }
 };
 
-export const saveImage = async (file: Buffer) => {
-  const webp = await toWebp(file);
-  const upload = bucket().openUploadStream("photo.webp");
-  await new Promise<void>((resolve, reject) => {
-    upload.once("finish", () => resolve()).once("error", reject);
-    upload.end(webp);
-  });
-  return upload.id as Types.ObjectId;
-};
+export const saveImage = async (file: Buffer) =>
+  (await create(ImagesTable, { data: await toWebp(file) }))._id;
 
-export const imageExists = async (id: Types.ObjectId) =>
-  (await bucket().find({ _id: id }).limit(1).toArray()).length > 0;
+export const imageExists = (id: string) => exists(ImagesTable, { _id: id });
 
-export const openImage = (id: Types.ObjectId) =>
-  bucket().openDownloadStream(id);
+export const readImage = async (id: string) =>
+  (await findById(ImagesTable, id))?.data ?? null;
 
-export const imageUrl = (req: Request, id: unknown) =>
+export const imageUrl = (req: Request, id: string) =>
   `${req.protocol}://${req.get("host")}/api/images/${id}`;
 
-export const deleteUnusedImages = async (ids: Types.ObjectId[]) => {
-  if (!ids.length) return;
-  const content = JSON.stringify(
-    await ContentModel.find({}, { draft: 1, published: 1 }).lean(),
-  );
+const isUsed = async (id: string) =>
+  (await exists(
+    ApartmentsTable,
+    or(
+      contains(ApartmentsTable.photos, id),
+      contains(ApartmentsTable.draft, id),
+    ),
+  )) ||
+  (await exists(CarsTable, contains(CarsTable.photoIds, id))) ||
+  (await exists(ReviewsTable, contains(ReviewsTable.photoIds, id))) ||
+  (await exists(GuestsTable, { photoId: id })) ||
+  (await exists(OnboardingTable, contains(OnboardingTable.image, id))) ||
+  (await exists(
+    ContentTable,
+    or(contains(ContentTable.draft, id), contains(ContentTable.published, id)),
+  ));
+
+export const deleteUnusedImages = async (ids: string[]) => {
   for (const id of ids) {
-    const used =
-      content.includes(String(id)) ||
-      (await ApartmentsModel.exists({
-        $or: [{ "photos.imageId": id }, { "draft.changes.photos.imageId": id }],
-      })) ||
-      (await CarsModel.exists({ photoIds: id })) ||
-      (await ReviewsModel.exists({ photoIds: id })) ||
-      (await GuestsModel.exists({ photoId: id })) ||
-      (await PreferencesModel.exists({
-        "onboarding.image": { $regex: String(id) },
-      }));
-    if (used) continue;
-    await bucket()
-      .delete(id)
-      .catch((err) => console.error("Failed to delete photo:", err));
+    if (!(await isUsed(id))) await remove(ImagesTable, { _id: id });
   }
 };

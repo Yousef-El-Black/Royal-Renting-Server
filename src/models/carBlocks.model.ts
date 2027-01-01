@@ -1,4 +1,5 @@
-import { Schema, model } from "mongoose";
+import { index, mysqlTable, varchar } from "drizzle-orm/mysql-core";
+import { idColumn, primaryId, timestamps } from "../db/columns";
 
 export const CAR_BLOCK_REASONS = [
   "maintenance",
@@ -6,22 +7,20 @@ export const CAR_BLOCK_REASONS = [
   "other",
 ] as const;
 
-const CarBlocksSchema = new Schema(
+const CarBlocksTable = mysqlTable(
+  "car_blocks",
   {
-    carId: {
-      type: Schema.Types.ObjectId,
-      ref: "Cars",
-      required: true,
-      index: true,
-    },
+    _id: primaryId(),
+    carId: idColumn().notNull(),
     // Days as "YYYY-MM-DD". The car is free again on "to".
-    from: { type: String, required: true },
-    to: { type: String, required: true },
-    reason: { type: String, enum: CAR_BLOCK_REASONS, required: true },
-    note: { type: String, trim: true, default: "" },
-    createdBy: String,
+    from: varchar({ length: 10 }).notNull(),
+    to: varchar({ length: 10 }).notNull(),
+    reason: varchar({ length: 30, enum: CAR_BLOCK_REASONS }).notNull(),
+    note: varchar({ length: 500 }).notNull().default(""),
+    createdBy: varchar({ length: 100 }),
+    ...timestamps(),
   },
-  { timestamps: true },
+  (table) => [index("car_blocks_car").on(table.carId)],
 );
 
-export default model("CarBlocks", CarBlocksSchema);
+export default CarBlocksTable;

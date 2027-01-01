@@ -1,7 +1,9 @@
 import { Request, Response } from "express";
 import { z } from "zod";
-import AccountDeletionsModel from "../models/accountDeletions.model";
-import ContentModel from "../models/content.model";
+import { change, create, findById } from "../db/queries";
+import AccountDeletionsTable from "../models/accountDeletions.model";
+import ContentTable from "../models/content.model";
+import GuestsTable from "../models/guests.model";
 import { deleteGuest } from "../utils/guestAccounts";
 import { HttpError } from "../utils/httpError";
 import { deleteUnusedImages, saveImage } from "../utils/images";
@@ -45,13 +47,12 @@ export const updateMyProfileController = async (
   if (profile.language && !(await isOffered(profile.language))) {
     throw new HttpError(400, "The app isn't available in this language");
   }
-  guest.set(profile);
-  // One switch at a time, without resetting the others.
-  for (const [name, on] of Object.entries(notifications ?? {})) {
-    guest.set(`notifications.${name}`, on);
-  }
-  await guest.save();
-  res.json(toGuestResponse(guest));
+  const updated = await change(GuestsTable, { _id: guest._id }, (current) => ({
+    ...profile,
+    // One switch at a time, without resetting the others.
+    notifications: { ...current.notifications, ...notifications },
+  }));
+  res.json(toGuestResponse(updated!));
 };
 
 // Update My Photo Controller
@@ -60,10 +61,13 @@ export const updateMyPhotoController = async (req: Request, res: Response) => {
     throw new HttpError(400, 'Send one photo in the "image" field');
   const guest = req.guest!;
   const oldPhoto = guest.photoId;
-  guest.photoId = await saveImage(req.file.buffer);
-  await guest.save();
+  const updated = await change(
+    GuestsTable,
+    { _id: guest._id },
+    { photoId: await saveImage(req.file.buffer) },
+  );
   if (oldPhoto) await deleteUnusedImages([oldPhoto]);
-  res.json(toGuestResponse(guest));
+  res.json(toGuestResponse(updated!));
 };
 
 export const acceptPoliciesBody = z.object({
@@ -74,18 +78,19 @@ export const acceptPoliciesBody = z.object({
 export const acceptPoliciesController = async (req: Request, res: Response) => {
   // The version the guest has read, from the app's content.
   const { version } = acceptPoliciesBody.parse(req.body);
-  const latest = (await ContentModel.findById("policies"))?.version ?? 1;
+  const latest = (await findById(ContentTable, "policies"))?.version ?? 1;
   if (version !== latest) {
     throw new HttpError(
       409,
       "The policies have changed. Please read them again",
     );
   }
-  const guest = req.guest!;
-  guest.policiesVersion = version;
-  guest.policiesAcceptedAt = new Date();
-  await guest.save();
-  res.json(toGuestResponse(guest));
+  const guest = await change(
+    GuestsTable,
+    { _id: req.guest!._id },
+    { policiesVersion: version, policiesAcceptedAt: new Date() },
+  );
+  res.json(toGuestResponse(guest!));
 };
 
 export const deleteMyAccountBody = z.object({
@@ -100,6 +105,6 @@ export const deleteMyAccountController = async (
   const { reason } = deleteMyAccountBody.parse(req.body ?? {});
   await deleteGuest(req.guest!);
   // Counted without the person: nothing here says whose account it was.
-  if (reason) await AccountDeletionsModel.create({ reason });
+  if (reason) await create(AccountDeletionsTable, { reason });
   res.json({ message: "Your account has been deleted" });
 };

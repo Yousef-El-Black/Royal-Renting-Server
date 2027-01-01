@@ -1,7 +1,8 @@
 import { Request, Response } from "express";
 import { z } from "zod";
+import { change, remove, upsert } from "../db/queries";
 import { MESSAGE_KEYS, MessageKey, messageDefault } from "../config/messages";
-import MessageTemplatesModel from "../models/messageTemplates.model";
+import MessageTemplatesTable from "../models/messageTemplates.model";
 import { sendEmail } from "../utils/email";
 import { HttpError } from "../utils/httpError";
 import {
@@ -52,6 +53,21 @@ export const updateMessageBody = z
   })
   .partial();
 
+const merge = (
+  saved: Record<string, unknown> | null,
+  changes: Record<string, unknown> = {},
+) => ({
+  ...saved,
+  ...Object.fromEntries(
+    Object.entries(changes).map(([field, value]) => [
+      field,
+      typeof value === "object"
+        ? { ...(saved?.[field] as object | undefined), ...value }
+        : value,
+    ]),
+  ),
+});
+
 // Update Message Controller
 export const updateMessageController = async (req: Request, res: Response) => {
   const key = readKey(req);
@@ -63,16 +79,12 @@ export const updateMessageController = async (req: Request, res: Response) => {
   if (key === "sign_in_code" && input.email?.on === false) {
     throw new HttpError(409, "Guests can't sign in without this email");
   }
-  const changes: Record<string, unknown> = {};
-  for (const [channel, fields] of Object.entries(input)) {
+  for (const fields of Object.values(input)) {
     for (const [field, value] of Object.entries(fields)) {
       if (typeof value === "boolean") {
-        changes[`${channel}.${field}`] = value;
         continue;
       }
-      for (const [language, words] of Object.entries(
-        value as Record<string, string>,
-      )) {
+      for (const words of Object.values(value as Record<string, string>)) {
         const unknown = usedVariables(words).find(
           (name) => !(variables as readonly string[]).includes(name),
         );
@@ -93,24 +105,22 @@ export const updateMessageController = async (req: Request, res: Response) => {
         ) {
           throw new HttpError(400, "The message must include {Code}");
         }
-        changes[`${channel}.${field}.${language}`] = words;
       }
     }
   }
-  if (Object.keys(changes).length) {
-    await MessageTemplatesModel.updateOne(
-      { _id: key },
-      { $set: changes },
-      { upsert: true },
-    );
-  }
+  await upsert(MessageTemplatesTable, { _id: key }, {});
+  // Only what was sent changes, one language at a time.
+  await change(MessageTemplatesTable, { _id: key }, (saved) => ({
+    app: saved.app || input.app ? merge(saved.app, input.app) : null,
+    email: saved.email || input.email ? merge(saved.email, input.email) : null,
+  }));
   res.json(await getMessage(key));
 };
 
 // Restore Message Controller (back to the original words)
 export const resetMessageController = async (req: Request, res: Response) => {
   const key = readKey(req);
-  await MessageTemplatesModel.deleteOne({ _id: key });
+  await remove(MessageTemplatesTable, { _id: key });
   res.json(await getMessage(key));
 };
 

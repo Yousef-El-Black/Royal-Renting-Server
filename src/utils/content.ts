@@ -1,5 +1,4 @@
 import { Request } from "express";
-import { Types, isValidObjectId } from "mongoose";
 import {
   CONTENT,
   CONTENT_KEYS,
@@ -7,9 +6,11 @@ import {
   ContentOf,
 } from "../config/content";
 import { RULE_TOKENS, RuleToken } from "../config/ruleTokens";
+import { find as findRows, findById } from "../db/queries";
 import { BookingRules, getRules } from "../models/bookingRules.model";
-import ContentModel from "../models/content.model";
+import ContentTable from "../models/content.model";
 import { HttpError } from "./httpError";
+import { isId } from "./objectId";
 import { imageExists, imageUrl } from "./images";
 import { Language, commonLanguage } from "./locale";
 import { formatClock, formatMoney, formatNumber } from "./format";
@@ -19,7 +20,7 @@ export const originalContent = <K extends ContentKey>(key: K) =>
 
 // What the app shows now.
 export const getContent = async <K extends ContentKey>(key: K) => {
-  const saved = await ContentModel.findById(key).lean();
+  const saved = await findById(ContentTable, key);
   return (saved?.published ?? originalContent(key)) as ContentOf<K>;
 };
 
@@ -67,7 +68,7 @@ const localize = (
   return Object.fromEntries(
     Object.entries(value).map(([key, item]) =>
       key === "imageId"
-        ? ["image", item ? imageUrl(req, item) : null]
+        ? ["image", item ? imageUrl(req, String(item)) : null]
         : [key, localize(req, item, rules, language)],
     ),
   );
@@ -93,7 +94,7 @@ const isOn = ({
 // Everything the app needs when it opens, in one answer.
 export const toAppContent = async (req: Request, language: Language) => {
   const [saved, rules] = await Promise.all([
-    ContentModel.find().lean(),
+    findRows(ContentTable),
     getRules(),
   ]);
   const find = <K extends ContentKey>(key: K) => {
@@ -145,7 +146,7 @@ export const contentImages = (value: unknown): string[] => {
 
 export const checkImages = async (value: unknown) => {
   for (const id of new Set(contentImages(value))) {
-    if (!isValidObjectId(id) || !(await imageExists(new Types.ObjectId(id)))) {
+    if (!isId(id) || !(await imageExists(id))) {
       throw new HttpError(400, "Upload the photo first");
     }
   }

@@ -1,27 +1,18 @@
-import { MongoMemoryServer } from "mongodb-memory-server";
-import mongoose from "mongoose";
 import sharp from "sharp";
 import request from "supertest";
-import {
-  afterAll,
-  afterEach,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  vi,
-} from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { newId } from "../src/db/columns";
+import { count, create } from "../src/db/queries";
 import app from "../src/app";
 import { CONTENT, CONTENT_KEYS } from "../src/config/content";
-import ApartmentsModel from "../src/models/apartments.model";
-import BookingRulesModel from "../src/models/bookingRules.model";
-import GuestsModel from "../src/models/guests.model";
-import PolicyVersionsModel from "../src/models/policyVersions.model";
-import StaffModel from "../src/models/staff.model";
+import ApartmentsTable from "../src/models/apartments.model";
+import BookingRulesTable from "../src/models/bookingRules.model";
+import GuestsTable from "../src/models/guests.model";
+import PolicyVersionsTable from "../src/models/policyVersions.model";
+import StaffTable from "../src/models/staff.model";
 import { startSession } from "../src/utils/sessions";
+import { clearTables, createAll } from "./helpers";
 
-let mongo: MongoMemoryServer;
 const tokens: Record<string, string> = {};
 
 const call =
@@ -44,31 +35,18 @@ const appContent = async (locale = "en") =>
 const page = async (key: string, as = "editor") =>
   (await get(as, `/content/manage/${key}`)).body;
 
-beforeAll(async () => {
-  mongo = await MongoMemoryServer.create();
-  await mongoose.connect(mongo.getUri());
-  await Promise.all(Object.values(mongoose.models).map((m) => m.init()));
-});
-
-afterAll(async () => {
-  await mongoose.disconnect();
-  await mongo?.stop();
-});
-
 afterEach(() => {
   vi.useRealTimers();
 });
 
 beforeEach(async () => {
-  await Promise.all(
-    Object.values(mongoose.models).map((m) => m.deleteMany({})),
-  );
+  await clearTables();
   for (const [name, role] of [
     ["admin", "system_admin"],
     ["editor", "content_manager"],
     ["accountant", "accountant"],
   ] as const) {
-    const staff = await StaffModel.create({
+    const staff = await create(StaffTable, {
       name,
       email: `${name}@example.com`,
       role,
@@ -77,7 +55,7 @@ beforeEach(async () => {
     });
     tokens[name] = (await startSession("staff", staff._id, 864000)).accessToken;
   }
-  const guest = await GuestsModel.create({ email: "g@example.com" });
+  const guest = await create(GuestsTable, { email: "g@example.com" });
   tokens.guest = (await startSession("guest", guest._id, 864000)).accessToken;
 });
 
@@ -100,9 +78,9 @@ describe("App content", () => {
     expect(body.whatsappMessage).toContain("رويال رينت");
     expect(body.messaging).toBe(undefined);
     // Without a text yet, so guests don't see an empty page.
-    expect(body.policies.items.map((i: { key: string }) => i.key)).not.toContain(
-      "privacy",
-    );
+    expect(
+      body.policies.items.map((i: { key: string }) => i.key),
+    ).not.toContain("privacy");
   });
 
   it("keeps a draft away from the app until it is published", async () => {
@@ -182,7 +160,7 @@ describe("App content", () => {
       content[0].imageId = imageId;
       return put("editor", "/content/manage/welcome", content);
     };
-    expect((await use(String(new mongoose.Types.ObjectId()))).status).toBe(400);
+    expect((await use(newId())).status).toBe(400);
     await use(first);
     await post("editor", "/content/manage/welcome/publish");
     expect((await appContent()).welcome[0].image).toContain(first);
@@ -200,11 +178,17 @@ describe("Rules in texts", () => {
     const policy = async (locale: string) =>
       (await appContent(locale)).policies.items[3].body;
     expect(await policy("en")).toContain("up to 48 hours");
-    await BookingRulesModel.create({ freeCancelHours: 72, checkInTime: "15:00" });
+    await create(BookingRulesTable, {
+      freeCancelHours: 72,
+      checkInTime: "15:00",
+    });
     expect(await policy("en")).toContain("up to 72 hours");
     expect(await policy("ar")).toContain("٧٢");
     const values = await get("editor", "/content/rule-values");
-    expect(values.body[0]).toMatchObject({ token: "checkInTime", en: "3:00 pm" });
+    expect(values.body[0]).toMatchObject({
+      token: "checkInTime",
+      en: "3:00 pm",
+    });
 
     const { content } = await page("faq");
     content[0].answer.en = "Until {freeCancelHour} hours";
@@ -242,7 +226,7 @@ describe("Policies", () => {
       content.items[0].body.en = "Shorter";
     });
     expect(quiet.version).toBe(2);
-    expect(await PolicyVersionsModel.countDocuments()).toBe(3);
+    expect(await count(PolicyVersionsTable)).toBe(3);
   });
 });
 
@@ -281,7 +265,8 @@ describe("App settings", () => {
   });
 
   it("uses the default order of search results", async () => {
-    await ApartmentsModel.create(
+    await createAll(
+      ApartmentsTable,
       [3000, 1000, 2000].map((price, sortOrder) => ({
         longitude: 31,
         latitude: 30,
@@ -338,7 +323,9 @@ describe("App texts", () => {
     (await get("guest", "/content/texts", undefined, locale)).body;
 
   it("fills in rules and falls back to the other language", async () => {
-    expect((await post("editor", "/content/texts/import", {})).status).toBe(403);
+    expect((await post("editor", "/content/texts/import", {})).status).toBe(
+      403,
+    );
     expect((await load()).body).toEqual({ added: 3, updated: 0 });
     expect(await texts("ar")).toEqual({
       "booking.book": "احجز الآن",
@@ -365,7 +352,9 @@ describe("App texts", () => {
     expect(edited.body.status).toBe("edited");
     expect((await texts())["booking.book"]).toBe("Book now");
     expect((await edit("home.greeting", { en: "Hi {nam}" })).status).toBe(400);
-    expect((await edit("home.greeting", { ar: "مساء الخير" })).status).toBe(400);
+    expect((await edit("home.greeting", { ar: "مساء الخير" })).status).toBe(
+      400,
+    );
     expect((await manage("tab=edited")).total).toBe(1);
 
     const published = await post("editor", "/content/texts/publish");

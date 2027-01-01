@@ -1,35 +1,28 @@
 import { writeFileSync } from "fs";
-import { MongoMemoryServer } from "mongodb-memory-server";
-import mongoose from "mongoose";
 import request from "supertest";
-import {
-  afterAll,
-  afterEach,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  vi,
-} from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { newId } from "../src/db/columns";
+import { count, create, findOne } from "../src/db/queries";
 import app from "../src/app";
-import ApartmentsModel from "../src/models/apartments.model";
-import AppVisitsModel from "../src/models/appVisits.model";
-import AreasModel from "../src/models/areas.model";
-import BlocksModel from "../src/models/blocks.model";
-import BookingsModel from "../src/models/bookings.model";
-import CarBookingsModel from "../src/models/carBookings.model";
-import ChangeRequestsModel from "../src/models/changeRequests.model";
-import GuestsModel from "../src/models/guests.model";
-import StaffModel from "../src/models/staff.model";
+import ApartmentsTable from "../src/models/apartments.model";
+import AppVisitsTable from "../src/models/appVisits.model";
+import AreasTable from "../src/models/areas.model";
+import BlocksTable from "../src/models/blocks.model";
+import BookingsTable from "../src/models/bookings.model";
+import CarBookingsTable from "../src/models/carBookings.model";
+import CarsTable from "../src/models/cars.model";
+import ChangeRequestsTable from "../src/models/changeRequests.model";
+import GuestsTable from "../src/models/guests.model";
+import StaffTable from "../src/models/staff.model";
 import { cancelBooking, confirmBooking } from "../src/utils/bookings";
 import { confirmCarBooking } from "../src/utils/carBookings";
 import { startSession } from "../src/utils/sessions";
+import { clearTables, createAll } from "./helpers";
 
-let mongo: MongoMemoryServer;
 const tokens: Record<string, string> = {};
-let apartmentIds: mongoose.Types.ObjectId[];
-let guestId: mongoose.Types.ObjectId;
+let apartmentIds: string[];
+let guestId: string;
+let carId: string;
 
 const get = (as: string, path: string, locale = "en") =>
   request(app)
@@ -37,11 +30,13 @@ const get = (as: string, path: string, locale = "en") =>
     .set("Authorization", `Bearer ${tokens[as]}`)
     .set("X-Locale", locale);
 const file = (as: string, path: string, locale = "en") =>
-  get(as, path, locale).buffer(true).parse((res, done) => {
-    const chunks: Buffer[] = [];
-    res.on("data", (chunk) => chunks.push(chunk));
-    res.on("end", () => done(null, Buffer.concat(chunks)));
-  });
+  get(as, path, locale)
+    .buffer(true)
+    .parse((res, done) => {
+      const chunks: Buffer[] = [];
+      res.on("data", (chunk) => chunks.push(chunk));
+      res.on("end", () => done(null, Buffer.concat(chunks)));
+    });
 
 let number = 1;
 const stay = (checkIn: string, prices: number[], extra = {}) => {
@@ -51,7 +46,7 @@ const stay = (checkIn: string, prices: number[], extra = {}) => {
       .slice(0, 10),
     price,
   }));
-  return BookingsModel.create({
+  return create(BookingsTable, {
     number: `RR-${number++}`,
     source: "app",
     guestId,
@@ -73,12 +68,12 @@ const stay = (checkIn: string, prices: number[], extra = {}) => {
   });
 };
 const rental = (total: number) =>
-  CarBookingsModel.create({
+  create(CarBookingsTable, {
     number: `RC-${number++}`,
     source: "app",
     guestId,
     guestName: "Mona Samir",
-    carId: new mongoose.Types.ObjectId(),
+    carId,
     carName: { ar: "مرسيدس", en: "Mercedes S-Class" },
     service: "with_driver",
     pickUpAt: new Date("2026-12-18T10:00:00Z"),
@@ -92,17 +87,6 @@ const rental = (total: number) =>
     holdExpiresAt: new Date(Date.now() + 1800000),
   });
 
-beforeAll(async () => {
-  mongo = await MongoMemoryServer.create();
-  await mongoose.connect(mongo.getUri());
-  await Promise.all(Object.values(mongoose.models).map((m) => m.init()));
-});
-
-afterAll(async () => {
-  await mongoose.disconnect();
-  await mongo?.stop();
-});
-
 afterEach(() => {
   vi.useRealTimers();
 });
@@ -110,18 +94,18 @@ afterEach(() => {
 const at = (time: string) => vi.setSystemTime(new Date(time));
 
 beforeEach(async () => {
-  await Promise.all(
-    Object.values(mongoose.models).map((m) => m.deleteMany({})),
-  );
+  await clearTables();
   vi.useFakeTimers({ toFake: ["Date"] });
   at("2026-12-16T18:00:00Z");
-  const areas = await AreasModel.create(
+  const areas = await createAll(
+    AreasTable,
     ["Fifth Settlement", "Zamalek"].map((en, index) => ({
       name: { ar: ["التجمع الخامس", "الزمالك"][index], en },
       city: { ar: "القاهرة", en: "Cairo" },
     })),
   );
-  const apartments = await ApartmentsModel.create(
+  const apartments = await createAll(
+    ApartmentsTable,
     areas.map((area, index) => ({
       longitude: 31,
       latitude: 30,
@@ -138,18 +122,25 @@ beforeEach(async () => {
     })),
   );
   apartmentIds = apartments.map(({ _id }) => _id);
-  const guest = await GuestsModel.create({
+  const guest = await create(GuestsTable, {
     email: "ahmed@example.com",
     fullName: "=Ahmed",
   });
   guestId = guest._id;
+  const car = await create(CarsTable, {
+    name: { ar: "مرسيدس", en: "Mercedes S-Class" },
+    typeId: newId(),
+    modelYear: 2025,
+    seats: 4,
+  });
+  carId = car._id;
   for (const role of [
     "system_admin",
     "bookings_manager",
     "accountant",
     "content_manager",
   ] as const) {
-    const staff = await StaffModel.create({
+    const staff = await create(StaffTable, {
       name: role,
       email: `${role}@example.com`,
       role,
@@ -176,7 +167,10 @@ const sell = async () => {
   const car = await rental(9000);
   await confirmCarBooking(car._id, { amount: 9000, method: "card" });
   const third = await stay("2026-12-22", [3000]);
-  const paid = await confirmBooking(third._id, { amount: 3000, method: "card" });
+  const paid = await confirmBooking(third._id, {
+    amount: 3000,
+    method: "card",
+  });
   await cancelBooking(paid, { fee: 1000 });
   await stay("2026-12-26", [2500]);
   at("2026-12-16T18:00:00Z");
@@ -237,8 +231,8 @@ describe("Payments", () => {
 
   it("shows refunds that wait for approval", async () => {
     await sell();
-    const booking = await BookingsModel.findOne({ total: 4000 });
-    await ChangeRequestsModel.create({
+    const booking = await findOne(BookingsTable, { total: 4000 });
+    await create(ChangeRequestsTable, {
       bookingId: booking!._id,
       type: "cancel",
       open: true,
@@ -309,7 +303,9 @@ describe("Reports", () => {
       netRevenue: 5000,
       previousPeriod: { from: "2026-11-19", to: "2026-11-20" },
     });
-    expect((await get("accountant", "/reports?period=custom")).status).toBe(400);
+    expect((await get("accountant", "/reports?period=custom")).status).toBe(
+      400,
+    );
   });
 
   it("follows guests from opening the app to paying", async () => {
@@ -327,7 +323,7 @@ describe("Reports", () => {
     ]);
     at("2026-12-17T10:00:00Z");
     await visit("device-0001", "ios");
-    expect(await AppVisitsModel.countDocuments()).toBe(4);
+    expect(await count(AppVisitsTable)).toBe(4);
     expect((await visit("x", "ios")).status).toBe(400);
     at("2026-12-16T18:00:00Z");
     const { funnel, devices } = (await get("accountant", "/reports")).body;
@@ -344,7 +340,7 @@ describe("Reports", () => {
 describe("Overview", () => {
   it("sums up the month and today", async () => {
     await sell();
-    await BlocksModel.create([
+    await createAll(BlocksTable, [
       {
         apartmentId: apartmentIds[1],
         from: "2026-12-01",
@@ -370,7 +366,10 @@ describe("Overview", () => {
       guests: { total: 1, newThisMonth: 1 },
       needsAction: {
         changeRequests: 0,
-        carsWithoutDriver: { count: 1, nextPickUpAt: "2026-12-18T10:00:00.000Z" },
+        carsWithoutDriver: {
+          count: 1,
+          nextPickUpAt: "2026-12-18T10:00:00.000Z",
+        },
       },
       departingToday: [],
     });
@@ -430,10 +429,15 @@ describe("Exports", () => {
         expect(res.body.subarray(0, 5).toString()).toBe("%PDF-");
         if (process.env.EXPORT_DIR) {
           const name = path.replace(/\W+/g, "-");
-          writeFileSync(`${process.env.EXPORT_DIR}/${name}${locale}.pdf`, res.body);
+          writeFileSync(
+            `${process.env.EXPORT_DIR}/${name}${locale}.pdf`,
+            res.body,
+          );
         }
       }
     }
-    expect((await get("accountant", "/payments/PM-1/receipt")).status).toBe(404);
+    expect((await get("accountant", "/payments/PM-1/receipt")).status).toBe(
+      404,
+    );
   });
 });

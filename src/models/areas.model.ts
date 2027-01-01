@@ -1,15 +1,15 @@
-import { Schema, model } from "mongoose";
-import { localTextField } from "./localText";
+import { boolean, int, mysqlTable } from "drizzle-orm/mysql-core";
+import { json, primaryId, timestamps } from "../db/columns";
+import { LocalText } from "../utils/locale";
 
-const AreasSchema = new Schema(
-  {
-    name: { ...localTextField, required: true },
-    // Shown after the area name, as in "Fifth Settlement, New Cairo".
-    city: { ...localTextField, required: true },
-    visible: { type: Boolean, default: true },
-    sortOrder: { type: Number, default: 0 },
-  },
-  { timestamps: true },
-);
+const AreasTable = mysqlTable("areas", {
+  _id: primaryId(),
+  name: json<LocalText>().notNull(),
+  // Shown after the area name, as in "Fifth Settlement, New Cairo".
+  city: json<LocalText>().notNull(),
+  visible: boolean().notNull().default(true),
+  sortOrder: int().notNull().default(0),
+  ...timestamps(),
+});
 
-export default model("Areas", AreasSchema);
+export default AreasTable;

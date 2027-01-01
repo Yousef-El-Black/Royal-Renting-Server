@@ -1,37 +1,39 @@
-import { Schema, model, InferSchemaType, HydratedDocument } from "mongoose";
-import { OPENS } from "./notifications.model";
-import { localTextField } from "./localText";
+import { index, int, mysqlTable, varchar } from "drizzle-orm/mysql-core";
+import { json, moment, primaryId, timestamps } from "../db/columns";
+import { LocalText } from "../utils/locale";
+import { Opens } from "./notifications.model";
 
 export const AUDIENCES = ["offers", "upcoming", "selected"] as const;
 
 // A notification that staff write themselves.
-const CampaignsSchema = new Schema(
+const CampaignsTable = mysqlTable(
+  "campaigns",
   {
-    title: localTextField,
-    body: localTextField,
-    audience: { type: String, enum: AUDIENCES, required: true },
-    guestIds: [Schema.Types.ObjectId],
-    opens: {
-      screen: { type: String, enum: OPENS, default: "home" },
-      id: String,
-    },
-    sendAt: { type: Date, required: true },
-    status: {
-      type: String,
+    _id: primaryId(),
+    title: json<LocalText>(),
+    body: json<LocalText>(),
+    audience: varchar({ length: 20, enum: AUDIENCES }).notNull(),
+    guestIds: json<string[]>()
+      .notNull()
+      .$defaultFn(() => []),
+    opens: json<Opens>()
+      .notNull()
+      .$defaultFn(() => ({ screen: "home" })),
+    sendAt: moment().notNull(),
+    status: varchar({
+      length: 20,
       enum: ["scheduled", "sending", "sent", "cancelled"],
-      default: "scheduled",
-    },
-    startedAt: Date,
-    sentCount: { type: Number, default: 0 },
-    createdBy: String,
+    })
+      .notNull()
+      .default("scheduled"),
+    startedAt: moment(),
+    sentCount: int().notNull().default(0),
+    createdBy: varchar({ length: 100 }),
+    ...timestamps(),
   },
-  { timestamps: true },
+  (table) => [index("campaigns_due").on(table.status, table.sendAt)],
 );
 
-CampaignsSchema.index({ status: 1, sendAt: 1 });
+export type Campaign = typeof CampaignsTable.$inferSelect;
 
-export type Campaign = HydratedDocument<
-  InferSchemaType<typeof CampaignsSchema>
->;
-
-export default model("Campaigns", CampaignsSchema);
+export default CampaignsTable;

@@ -1,11 +1,28 @@
 import { Request, Response } from "express";
-import { QueryFilter } from "mongoose";
+import {
+  SQL,
+  and,
+  asc,
+  desc,
+  eq,
+  gt,
+  inArray,
+  isNotNull,
+  isNull,
+  lte,
+  or,
+} from "drizzle-orm";
 import { z } from "zod";
+import { change, contains, count, find, findById, pageOf } from "../db/queries";
 import { can } from "../middleware/auth";
-import { PAYMENT_METHODS } from "../models/bookings.model";
-import CarBookingsModel, { CarBooking } from "../models/carBookings.model";
-import CarsModel from "../models/cars.model";
-import DriversModel from "../models/drivers.model";
+import { activity } from "../models/bookings.model";
+import CarBookingsTable, {
+  CANCEL_PENDING,
+  CarBooking,
+} from "../models/carBookings.model";
+import CarsTable from "../models/cars.model";
+import DriversTable from "../models/drivers.model";
+import { PAYMENT_METHODS } from "../models/payments.model";
 import {
   assignDriver,
   cancelCarBooking,
@@ -24,8 +41,6 @@ import { busyIds } from "../utils/schedules";
 
 const PAGE_SIZE = 10;
 const text = (max: number) => z.string().trim().max(max);
-const escapeRegex = (value: string) =>
-  value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const paymentMethod = z.enum(PAYMENT_METHODS);
 
 const toResponse = async (req: Request, booking: CarBooking) =>
@@ -34,7 +49,7 @@ const toResponse = async (req: Request, booking: CarBooking) =>
 const findBooking = async (req: Request) => {
   await expireUnpaidCars();
   const id = objectId.safeParse(req.params.id);
-  const booking = id.success ? await CarBookingsModel.findById(id.data) : null;
+  const booking = id.success ? await findById(CarBookingsTable, id.data) : null;
   if (!booking) throw new HttpError(404, "Booking not found");
   return booking;
 };
@@ -67,53 +82,49 @@ export const getCarBookingsController = async (req: Request, res: Response) => {
   const { tab, q, page } = getCarBookingsQuery.parse(req.query);
   await expireUnpaidCars();
   const now = new Date();
-  const notEnded = { status: "confirmed" as const, dropOffAt: { $gt: now } };
-  const needsDriver: QueryFilter<CarBooking> = {
-    ...notEnded,
-    service: "with_driver",
-    driverId: null,
-  };
-  const ready: QueryFilter<CarBooking> = {
-    ...notEnded,
-    $or: [{ service: "self_drive" }, { driverId: { $ne: null } }],
-  };
-  const tabs: Record<typeof tab, QueryFilter<CarBooking>> = {
-    all: {},
-    awaiting_payment: { status: "awaiting_payment" },
+  const { status, service, driverId, pickUpAt, dropOffAt } = CarBookingsTable;
+  const confirmed = eq(status, "confirmed");
+  const notEnded = and(confirmed, gt(dropOffAt, now));
+  const needsDriver = and(
+    notEnded,
+    eq(service, "with_driver"),
+    isNull(driverId),
+  );
+  const ready = and(
+    notEnded,
+    or(eq(service, "self_drive"), isNotNull(driverId)),
+  );
+  const tabs: Record<typeof tab, SQL | undefined> = {
+    all: undefined,
+    awaiting_payment: eq(status, "awaiting_payment"),
     needs_driver: needsDriver,
-    confirmed: { ...ready, pickUpAt: { $gt: now } },
-    in_progress: { ...ready, pickUpAt: { $lte: now } },
-    completed: { status: "confirmed", dropOffAt: { $lte: now } },
-    cancel_requested: {
-      status: "confirmed",
-      "cancelRequest.status": "pending",
-    },
-    cancelled: { status: { $in: ["cancelled", "expired"] } },
+    confirmed: and(ready, gt(pickUpAt, now)),
+    in_progress: and(ready, lte(pickUpAt, now)),
+    completed: and(confirmed, lte(dropOffAt, now)),
+    cancel_requested: and(confirmed, CANCEL_PENDING),
+    cancelled: inArray(status, ["cancelled", "expired"]),
   };
-  const search = q && { $regex: escapeRegex(q), $options: "i" };
-  const filter: QueryFilter<CarBooking> = {
-    $and: [
-      tabs[tab],
-      search
-        ? {
-            $or: [
-              { number: search },
-              { guestName: search },
-              { guestPhone: search },
-            ],
-          }
-        : {},
-    ],
-  };
+  const filter = [
+    tabs[tab],
+    q
+      ? or(
+          contains(CarBookingsTable.number, q),
+          contains(CarBookingsTable.guestName, q),
+          contains(CarBookingsTable.guestPhone, q),
+        )
+      : undefined,
+  ];
   const [bookings, total, needingDriver, cancelRequests] = await Promise.all([
-    CarBookingsModel.find(filter)
+    find(CarBookingsTable, filter, {
       // The next trip without a driver comes first.
-      .sort(tab === "needs_driver" ? { pickUpAt: 1 } : { _id: -1 })
-      .skip((page - 1) * PAGE_SIZE)
-      .limit(PAGE_SIZE),
-    CarBookingsModel.countDocuments(filter),
-    CarBookingsModel.countDocuments(needsDriver),
-    CarBookingsModel.countDocuments(tabs.cancel_requested),
+      orderBy: [
+        tab === "needs_driver" ? asc(pickUpAt) : desc(CarBookingsTable._id),
+      ],
+      ...pageOf(page, PAGE_SIZE),
+    }),
+    count(CarBookingsTable, filter),
+    count(CarBookingsTable, needsDriver),
+    count(CarBookingsTable, tabs.cancel_requested),
   ]);
   res.json({
     needingDriver,
@@ -151,7 +162,7 @@ export const createStaffCarBookingController = async (
 ) => {
   const { carId, guestName, guestPhone, guestEmail, paidWith, ...rental } =
     createStaffCarBookingBody.parse(req.body);
-  const car = await CarsModel.findById(carId);
+  const car = await findById(CarsTable, carId);
   if (!car) throw new HttpError(404, "Car not found");
   const staffName = req.staff!.name;
   let booking = await createCarBooking(
@@ -197,12 +208,17 @@ export const getBookingDriversController = async (
 ) => {
   const booking = await findBooking(req);
   const [drivers, busy] = await Promise.all([
-    DriversModel.find({
-      $or: [{ active: true }, { _id: booking.driverId }],
-    }).sort({ name: 1 }),
+    find(
+      DriversTable,
+      or(
+        eq(DriversTable.active, true),
+        booking.driverId ? eq(DriversTable._id, booking.driverId) : undefined,
+      ),
+      { orderBy: [asc(DriversTable.name)] },
+    ),
     busyIds({ from: booking.pickUpAt, to: booking.dropOffAt }, booking._id),
   ]);
-  const taken = new Set(busy.map(String));
+  const taken = new Set(busy);
   const lastDay = cairoDay(booking.dropOffAt);
   res.json(
     drivers.map((driver) => ({
@@ -210,13 +226,14 @@ export const getBookingDriversController = async (
       name: driver.name,
       phone: driver.phone,
       rating: driver.rating ?? null,
-      status: booking.driverId?.equals(driver._id)
-        ? "assigned"
-        : taken.has(driver.id)
-          ? "busy"
-          : driver.licenceValidUntil < lastDay
-            ? "licence_expires"
-            : "available",
+      status:
+        booking.driverId === driver._id
+          ? "assigned"
+          : taken.has(driver._id)
+            ? "busy"
+            : driver.licenceValidUntil < lastDay
+              ? "licence_expires"
+              : "available",
     })),
   );
 };
@@ -231,7 +248,7 @@ export const assignDriverBody = z.object({
 export const assignDriverController = async (req: Request, res: Response) => {
   const { driverId, ...details } = assignDriverBody.parse(req.body);
   const booking = await findBooking(req);
-  const driver = await DriversModel.findById(driverId);
+  const driver = await findById(DriversTable, driverId);
   if (!driver) throw new HttpError(404, "Driver not found");
   const updated = await assignDriver(booking, driver, details, req.staff!.name);
   res.json(await toResponse(req, updated));
@@ -246,19 +263,16 @@ export const sendDriverDetailsController = async (
   if (booking.service === "with_driver" && !booking.driverId) {
     throw new HttpError(409, "Assign a driver first");
   }
-  const updated = await CarBookingsModel.findOneAndUpdate(
+  const updated = await change(
+    CarBookingsTable,
     { _id: booking._id, status: "confirmed" },
-    {
-      $set: { detailsSentAt: new Date() },
-      $push: {
-        activity: {
-          type: "driver_details_sent",
-          at: new Date(),
-          staffName: req.staff!.name,
-        },
-      },
-    },
-    { returnDocument: "after" },
+    (current) => ({
+      detailsSentAt: new Date(),
+      activity: [
+        ...current.activity,
+        activity("driver_details_sent", req.staff!.name),
+      ],
+    }),
   );
   if (!updated) throw new HttpError(409, "This booking isn't confirmed");
   res.json(await toResponse(req, updated));
@@ -311,32 +325,26 @@ export const declineCarCancellationController = async (
   const { reason } = declineCarCancellationBody.parse(req.body);
   const booking = await findBooking(req);
   checkRefundPermission(req, booking);
-  const updated = await CarBookingsModel.findOneAndUpdate(
-    {
-      _id: booking._id,
-      status: "confirmed",
-      "cancelRequest.status": "pending",
-    },
-    {
-      $set: {
-        "cancelRequest.status": "declined",
-        "cancelRequest.declineReason": reason,
-        "cancelRequest.decidedBy": req.staff!.name,
-        "cancelRequest.decidedAt": new Date(),
+  const updated = await change(
+    CarBookingsTable,
+    [{ _id: booking._id, status: "confirmed" }, CANCEL_PENDING],
+    (current) => ({
+      cancelRequest: {
+        ...current.cancelRequest!,
+        status: "declined" as const,
+        declineReason: reason,
+        decidedBy: req.staff!.name,
+        decidedAt: new Date().toISOString(),
       },
-      $push: {
-        activity: {
-          type: "cancel_declined",
-          at: new Date(),
-          staffName: req.staff!.name,
-        },
-      },
-    },
-    { returnDocument: "after" },
+      activity: [
+        ...current.activity,
+        activity("cancel_declined", req.staff!.name),
+      ],
+    }),
   );
   if (!updated) throw new HttpError(409, "There is no open request to cancel");
   await notifyRental("request_declined", updated, {
-    event: String(updated.cancelRequest?.requestedAt.getTime()),
+    event: String(Date.parse(updated.cancelRequest!.requestedAt)),
     values: () => ({ Reason: reason }),
   });
   res.json(await toResponse(req, updated));

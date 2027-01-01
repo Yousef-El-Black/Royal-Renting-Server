@@ -1,21 +1,12 @@
-import { MongoMemoryServer } from "mongodb-memory-server";
-import mongoose from "mongoose";
 import request from "supertest";
-import {
-  afterAll,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  vi,
-} from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { create } from "../src/db/queries";
 import app from "../src/app";
-import ApartmentsModel from "../src/models/apartments.model";
-import StaffModel from "../src/models/staff.model";
+import ApartmentsTable from "../src/models/apartments.model";
+import StaffTable from "../src/models/staff.model";
 import { startSession } from "../src/utils/sessions";
+import { clearTables, createAll } from "./helpers";
 
-let mongo: MongoMemoryServer;
 const tokens: Record<string, string> = {};
 
 const call =
@@ -33,7 +24,7 @@ const patch = call("patch");
 const del = call("delete");
 
 const member = async (name: string, role: string) => {
-  const staff = await StaffModel.create({
+  const staff = await create(StaffTable, {
     name,
     email: `${name}@example.com`,
     role,
@@ -45,21 +36,11 @@ const member = async (name: string, role: string) => {
 };
 
 beforeAll(async () => {
-  mongo = await MongoMemoryServer.create();
-  await mongoose.connect(mongo.getUri());
-  await Promise.all(Object.values(mongoose.models).map((m) => m.init()));
   vi.spyOn(console, "log").mockImplementation(() => {});
 });
 
-afterAll(async () => {
-  await mongoose.disconnect();
-  await mongo?.stop();
-});
-
 beforeEach(async () => {
-  await Promise.all(
-    Object.values(mongoose.models).map((m) => m.deleteMany({})),
-  );
+  await clearTables();
   await member("admin", "system_admin");
   await member("editor", "content_manager");
 });
@@ -109,9 +90,11 @@ describe("Added roles", () => {
     const omar = await member("omar", role.role);
     const path = `/staff/roles/${role.role}`;
     expect((await del("admin", path)).status).toBe(409);
-    await patch("admin", `/staff/${omar.id}`, { role: "accountant" });
+    await patch("admin", `/staff/${omar._id}`, { role: "accountant" });
     expect((await del("admin", path)).status).toBe(200);
-    const gone = await patch("admin", `/staff/${omar.id}`, { role: role.role });
+    const gone = await patch("admin", `/staff/${omar._id}`, {
+      role: role.role,
+    });
     expect(gone.status).toBe(400);
   });
 
@@ -156,7 +139,7 @@ describe("Times and rules", () => {
       bedrooms: 2,
       price: 1000,
     };
-    await ApartmentsModel.create([
+    await createAll(ApartmentsTable, [
       { ...base, details: [{ lang: "en", title: "Same", address: "A" }] },
       {
         ...base,

@@ -1,10 +1,20 @@
 import { Request, Response } from "express";
-import { Types } from "mongoose";
+import { SQL, asc, desc, gt, ne, sql } from "drizzle-orm";
 import { z } from "zod";
-import ApartmentsModel from "../models/apartments.model";
+import {
+  change,
+  count,
+  create,
+  exists,
+  find,
+  findOne,
+  isDuplicate,
+  pageOf,
+} from "../db/queries";
+import ApartmentsTable from "../models/apartments.model";
 import { getRules } from "../models/bookingRules.model";
-import BookingsModel from "../models/bookings.model";
-import ReviewsModel, { LIKED } from "../models/reviews.model";
+import BookingsTable from "../models/bookings.model";
+import ReviewsTable, { LIKED } from "../models/reviews.model";
 import { HttpError } from "../utils/httpError";
 import { deleteUnusedImages, saveImage } from "../utils/images";
 import { objectId } from "../utils/objectId";
@@ -38,22 +48,22 @@ export const createReviewController = async (req: Request, res: Response) => {
   const guest = req.guest!;
   const id = objectId.safeParse(req.params.id);
   const booking = id.success
-    ? await BookingsModel.findOne({ _id: id.data, guestId: guest._id })
+    ? await findOne(BookingsTable, { _id: id.data, guestId: guest._id })
     : null;
   if (!booking) throw new HttpError(404, "Booking not found");
   if (!canReview(booking)) {
     throw new HttpError(409, "You can review your stay after check-out");
   }
-  if (await ReviewsModel.exists({ bookingId: booking._id })) {
+  if (await exists(ReviewsTable, { bookingId: booking._id })) {
     throw new HttpError(409, "You have already reviewed this stay");
   }
   const { autoPublishReviews } = await getRules();
-  const photoIds: Types.ObjectId[] = [];
+  const photoIds: string[] = [];
   try {
     for (const file of (req.files as Express.Multer.File[]) ?? []) {
       photoIds.push(await saveImage(file.buffer));
     }
-    const review = await ReviewsModel.create({
+    const review = await create(ReviewsTable, {
       ...input,
       liked: [...new Set(input.liked)],
       photoIds,
@@ -71,19 +81,20 @@ export const createReviewController = async (req: Request, res: Response) => {
     });
   } catch (err) {
     await deleteUnusedImages(photoIds);
-    if ((err as { code?: number }).code === 11000) {
+    if (isDuplicate(err)) {
       throw new HttpError(409, "You have already reviewed this stay");
     }
     throw err;
   }
 };
 
-const SORTS = {
-  newest: { _id: -1 },
-  highest: { rating: -1, _id: -1 },
-  lowest: { rating: 1, _id: -1 },
-  photos: { _id: -1 },
-} as const;
+const NEWEST = desc(ReviewsTable._id);
+const SORTS: Record<string, SQL[]> = {
+  newest: [NEWEST],
+  highest: [desc(ReviewsTable.rating), NEWEST],
+  lowest: [asc(ReviewsTable.rating), NEWEST],
+  photos: [NEWEST],
+};
 
 export const getApartmentReviewsQuery = z.object({
   sort: z.enum(["newest", "highest", "lowest", "photos"]).default("newest"),
@@ -97,23 +108,26 @@ export const getApartmentReviewsController = async (
 ) => {
   const query = getApartmentReviewsQuery.parse(req.query);
   const id = objectId.safeParse(req.params.id);
-  const apartment = id.success
-    ? await ApartmentsModel.exists({ _id: id.data, visible: { $ne: false } })
-    : null;
-  if (!apartment) throw new HttpError(404, "Apartment not found");
-  const filter = {
-    apartmentId: apartment._id,
-    status: "published" as const,
+  if (
+    !id.success ||
+    !(await exists(ApartmentsTable, { _id: id.data, visible: true }))
+  ) {
+    throw new HttpError(404, "Apartment not found");
+  }
+  const filter = [
+    { apartmentId: id.data, status: "published" as const },
     // "With photos" keeps only the reviews that have one.
-    ...(query.sort === "photos" && { "photoIds.0": { $exists: true } }),
-  };
+    query.sort === "photos"
+      ? ne(sql`json_length(${ReviewsTable.photoIds})`, 0)
+      : undefined,
+  ];
   const [summary, reviews, total] = await Promise.all([
-    summarize({ apartmentId: apartment._id }),
-    ReviewsModel.find(filter)
-      .sort(SORTS[query.sort])
-      .skip((query.page - 1) * PAGE_SIZE)
-      .limit(PAGE_SIZE),
-    ReviewsModel.countDocuments(filter),
+    summarize({ apartmentId: id.data }),
+    find(ReviewsTable, filter, {
+      orderBy: SORTS[query.sort],
+      ...pageOf(query.page, PAGE_SIZE),
+    }),
+    count(ReviewsTable, filter),
   ]);
   res.json({
     ...summary,
@@ -134,15 +148,19 @@ export const manageReviewsController = async (req: Request, res: Response) => {
   const filter = { status: query.tab };
   const [summary, pending, total, reviews, topRated] = await Promise.all([
     summarize({}),
-    ReviewsModel.countDocuments({ status: "pending" }),
-    ReviewsModel.countDocuments(filter),
-    ReviewsModel.find(filter)
-      .sort({ _id: -1 })
-      .skip((query.page - 1) * PAGE_SIZE)
-      .limit(PAGE_SIZE),
-    ApartmentsModel.find({ ratingCount: { $gt: 0 } })
-      .sort({ ratingAverage: -1, ratingCount: -1 })
-      .limit(3),
+    count(ReviewsTable, { status: "pending" }),
+    count(ReviewsTable, filter),
+    find(ReviewsTable, filter, {
+      orderBy: [NEWEST],
+      ...pageOf(query.page, PAGE_SIZE),
+    }),
+    find(ApartmentsTable, gt(ApartmentsTable.ratingCount, 0), {
+      orderBy: [
+        desc(ApartmentsTable.ratingAverage),
+        desc(ApartmentsTable.ratingCount),
+      ],
+      limit: 3,
+    }),
   ]);
   res.json({
     pending,
@@ -169,11 +187,7 @@ export const updateReviewController = async (req: Request, res: Response) => {
   const input = updateReviewBody.parse(req.body);
   const id = objectId.safeParse(req.params.id);
   const review = id.success
-    ? await ReviewsModel.findByIdAndUpdate(
-        id.data,
-        { $set: input },
-        { returnDocument: "after" },
-      )
+    ? await change(ReviewsTable, { _id: id.data }, input)
     : null;
   if (!review) throw new HttpError(404, "Review not found");
   await updateRating(review.apartmentId);

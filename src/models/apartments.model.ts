@@ -1,5 +1,12 @@
-import { Schema, model, InferSchemaType, HydratedDocument } from "mongoose";
-import { localTextField } from "./localText";
+import {
+  boolean,
+  double,
+  index,
+  int,
+  mysqlTable,
+} from "drizzle-orm/mysql-core";
+import { idColumn, json, primaryId, timestamps } from "../db/columns";
+import { LocalText } from "../utils/locale";
 
 export const PHOTO_ROOMS = [
   "living_room",
@@ -9,96 +16,104 @@ export const PHOTO_ROOMS = [
   "other",
 ] as const;
 
-const ApartmentsSchema = new Schema(
+type Season = {
+  name: string;
+  // First and last night, as "YYYY-MM-DD".
+  from: string;
+  to: string;
+  price: number;
+  weekendPrice?: number | null;
+};
+
+type Photo = {
+  imageId: string;
+  room: (typeof PHOTO_ROOMS)[number];
+  caption: LocalText;
+};
+
+export type Detail = {
+  lang: string;
+  title?: string;
+  about?: string;
+  // Private: guests see it after their booking is confirmed.
+  address: string;
+  rules: string[];
+};
+
+// Private, except for the two times.
+type CheckInGuide = {
+  enabled: boolean;
+  wifiName: string;
+  wifiPassword: string;
+  // Empty means the general rules apply.
+  checkInTime?: string | null;
+  checkOutTime?: string | null;
+  sendHoursBefore?: number | null;
+};
+
+const ApartmentsTable = mysqlTable(
+  "apartments",
   {
+    _id: primaryId(),
     // Exact position. Guests only get a rounded one before booking.
-    longitude: { type: Number, required: true },
-    latitude: { type: Number, required: true },
+    longitude: double().notNull(),
+    latitude: double().notNull(),
     // Size in square metres. The neighbourhood is "areaId".
-    area: { type: Number, required: true },
-    areaId: { type: Schema.Types.ObjectId, ref: "Areas", index: true },
-    guestCapacity: { type: Number, required: true },
-    baths: { type: Number, required: true },
-    bedrooms: { type: Number, required: true },
+    area: double().notNull(),
+    areaId: idColumn(),
+    guestCapacity: int().notNull(),
+    baths: int().notNull(),
+    bedrooms: int().notNull(),
 
     // Prices are in whole EGP per night.
-    price: { type: Number, required: true },
-    weekendPrice: Number,
+    price: int().notNull(),
+    weekendPrice: int(),
     // Days of the week whose night costs the weekend price: 5 = Friday, 6 = Saturday.
-    weekendNights: { type: [Number], default: [5, 6] },
-    minStay: { type: Number, default: 1 },
-    seasonalPrices: [
-      {
-        name: { type: String, required: true, trim: true },
-        // First and last night, as "YYYY-MM-DD".
-        from: { type: String, required: true },
-        to: { type: String, required: true },
-        price: { type: Number, required: true },
-        weekendPrice: Number,
-      },
-    ],
+    weekendNights: json<number[]>()
+      .notNull()
+      .$defaultFn(() => [5, 6]),
+    minStay: int().notNull().default(1),
+    seasonalPrices: json<Season[]>()
+      .notNull()
+      .$defaultFn(() => []),
 
     // The first photo is the cover.
-    photos: [
-      {
-        _id: false,
-        imageId: { type: Schema.Types.ObjectId, required: true },
-        room: { type: String, enum: PHOTO_ROOMS, default: "other" },
-        caption: localTextField,
-      },
-    ],
-    amenityIds: [{ type: Schema.Types.ObjectId, ref: "Amenities" }],
+    photos: json<Photo[]>()
+      .notNull()
+      .$defaultFn(() => []),
+    amenityIds: json<string[]>()
+      .notNull()
+      .$defaultFn(() => []),
+    // One item for each language.
+    details: json<Detail[]>()
+      .notNull()
+      .$defaultFn(() => []),
+    checkInGuide: json<CheckInGuide>()
+      .notNull()
+      .$defaultFn(() => ({ enabled: true, wifiName: "", wifiPassword: "" })),
 
-    details: [
-      {
-        lang: { type: String, required: true, trim: true, default: "en" },
-        title: String,
-        about: String,
-        // Private: guests see it after their booking is confirmed.
-        address: { type: String, required: true },
-        rules: { type: [String], default: [] },
-      },
-    ],
-
-    // Private, except for the two times.
-    checkInGuide: {
-      enabled: { type: Boolean, default: true },
-      wifiName: { type: String, default: "" },
-      wifiPassword: { type: String, default: "" },
-      // Empty means the general rules apply.
-      checkInTime: String,
-      checkOutTime: String,
-      sendHoursBefore: Number,
-    },
-
-    visible: { type: Boolean, default: true },
-    featured: { type: Boolean, default: false },
-    guestFavourite: { type: Boolean, default: false },
-    bookingsPaused: { type: Boolean, default: false },
-    sortOrder: { type: Number, default: 0 },
+    visible: boolean().notNull().default(true),
+    featured: boolean().notNull().default(false),
+    guestFavourite: boolean().notNull().default(false),
+    bookingsPaused: boolean().notNull().default(false),
+    sortOrder: int().notNull().default(0),
 
     // Kept up to date by the reviews feature.
-    ratingAverage: { type: Number, default: 0 },
-    ratingCount: { type: Number, default: 0 },
+    ratingAverage: double().notNull().default(0),
+    ratingCount: int().notNull().default(0),
 
-    // Changes that staff saved without publishing. Guests never see them.
-    draft: {
-      type: new Schema(
-        {
-          // Only the fields that differ from the published apartment.
-          changes: { type: Schema.Types.Mixed, required: true },
-          savedBy: { type: String, required: true },
-          savedAt: { type: Date, required: true },
-        },
-        { _id: false, minimize: false },
-      ),
-    },
+    // Changes that staff saved without publishing. Guests never see them, and
+    // only the fields that differ from the published apartment are here.
+    draft: json<{
+      changes: Record<string, unknown>;
+      savedBy: string;
+      savedAt: string;
+    }>(),
+    ...timestamps(),
   },
-  { timestamps: true },
+  (table) => [index("apartments_area").on(table.areaId)],
 );
 
-export type Apartment = HydratedDocument<
-  InferSchemaType<typeof ApartmentsSchema>
->;
+export type Apartment = typeof ApartmentsTable.$inferSelect;
 
-export default model("Apartments", ApartmentsSchema);
+export default ApartmentsTable;

@@ -1,17 +1,12 @@
-import { Schema, model } from "mongoose";
+import { mysqlTable, varchar } from "drizzle-orm/mysql-core";
+import { json, moment, primaryId } from "../db/columns";
 
 // The "Change log" of "Times and rules".
-const RuleChangesSchema = new Schema({
-  at: { type: Date, required: true },
-  staffName: { type: String, required: true },
-  changes: [
-    {
-      _id: false,
-      rule: { type: String, required: true },
-      from: Schema.Types.Mixed,
-      to: Schema.Types.Mixed,
-    },
-  ],
+const RuleChangesTable = mysqlTable("rule_changes", {
+  _id: primaryId(),
+  at: moment().notNull(),
+  staffName: varchar({ length: 100 }).notNull(),
+  changes: json<{ rule: string; from: unknown; to: unknown }[]>().notNull(),
 });
 
-export default model("RuleChanges", RuleChangesSchema);
+export default RuleChangesTable;

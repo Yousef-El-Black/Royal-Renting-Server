@@ -1,8 +1,10 @@
 import bcrypt from "bcrypt";
+import { gt } from "drizzle-orm";
 import { Request, Response } from "express";
 import { z } from "zod";
-import GuestsModel, { Guest } from "../models/guests.model";
-import StaffModel, { Staff } from "../models/staff.model";
+import { change, findOne, upsert } from "../db/queries";
+import GuestsTable, { Guest } from "../models/guests.model";
+import StaffTable, { Staff } from "../models/staff.model";
 import { hashToken } from "../utils/crypto";
 import { sendPasswordReset, sendSignInCode } from "../utils/email";
 import { HttpError } from "../utils/httpError";
@@ -44,7 +46,7 @@ const newPassword = z
 export const refreshBody = z.object({ refreshToken: z.string().min(1) });
 
 export const toGuestResponse = (guest: Guest) => ({
-  id: guest.id,
+  id: guest._id,
   email: guest.email,
   fullName: guest.fullName,
   phone: guest.phone,
@@ -62,7 +64,7 @@ export const toGuestResponse = (guest: Guest) => ({
 export const toStaffResponse = async (staff: Staff) => {
   const role = await findRole(staff.role);
   return {
-    id: staff.id,
+    id: staff._id,
     name: staff.name,
     email: staff.email,
     role: staff.role,
@@ -124,14 +126,14 @@ export const verifyGuestCodeController = async (
 ) => {
   const body = verifyGuestCodeBody.parse(req.body);
   await verifyCode(`guest:${body.email}`, body.code);
-  const guest = await GuestsModel.findOneAndUpdate(
-    { email: body.email },
-    {
-      $set: { lastSeenAt: new Date() },
-      $setOnInsert: { language: requestLanguage(req) },
-    },
-    { upsert: true, returnDocument: "after", setDefaultsOnInsert: true },
+  const seen = { lastSeenAt: new Date() };
+  await upsert(
+    GuestsTable,
+    { email: body.email, language: requestLanguage(req), ...seen },
+    seen,
   );
+  const guest = await findOne(GuestsTable, { email: body.email });
+  if (!guest) throw new HttpError(401, "Please sign in again");
   if (guest.status === "blocked") {
     throw new HttpError(403, "This account is blocked");
   }
@@ -151,9 +153,7 @@ export const staffLoginBody = z.object({
 // Staff: Password Controller (first step, then a code is emailed)
 export const staffLoginController = async (req: Request, res: Response) => {
   const body = staffLoginBody.parse(req.body);
-  const staff = await StaffModel.findOne({ email: body.email }).select(
-    "+passwordHash",
-  );
+  const staff = await findOne(StaffTable, { email: body.email });
   const matches = await bcrypt.compare(
     body.password,
     staff?.passwordHash || (await unusedHash),
@@ -162,12 +162,15 @@ export const staffLoginController = async (req: Request, res: Response) => {
     throw new HttpError(401, "Incorrect email or password");
   }
   const sent = await sendCode(
-    `staff:${staff.id}`,
+    `staff:${staff._id}`,
     staff.email,
     STAFF_CODE_DIGITS,
     requestLanguage(req),
   );
-  res.json({ ...sent, challengeToken: signChallenge(staff.id, body.remember) });
+  res.json({
+    ...sent,
+    challengeToken: signChallenge(staff._id, body.remember),
+  });
 };
 
 export const verifyStaffCodeBody = z.object({
@@ -183,10 +186,10 @@ export const verifyStaffCodeController = async (
   const body = verifyStaffCodeBody.parse(req.body);
   const challenge = readToken(body.challengeToken, "staff-challenge");
   await verifyCode(`staff:${challenge.sub}`, body.code);
-  const staff = await StaffModel.findOneAndUpdate(
-    { _id: challenge.sub, status: "active" },
-    { $set: { lastSignInAt: new Date() } },
-    { returnDocument: "after" },
+  const staff = await change(
+    StaffTable,
+    { _id: String(challenge.sub), status: "active" },
+    { lastSignInAt: new Date() },
   );
   if (!staff) throw new HttpError(401, "Please sign in again");
   const tokens = await startSession(
@@ -207,7 +210,7 @@ export const forgotPasswordController = async (req: Request, res: Response) => {
     message: "If this email belongs to a member, a reset link was sent",
   });
   try {
-    const staff = await StaffModel.findOne({
+    const staff = await findOne(StaffTable, {
       email: body.email,
       status: "active",
     });
@@ -227,20 +230,21 @@ export const setPasswordBody = z.object({
 // Staff: Set Password Controller (accepts an invitation or resets a password)
 export const setPasswordController = async (req: Request, res: Response) => {
   const body = setPasswordBody.parse(req.body);
-  const staff = await StaffModel.findOneAndUpdate(
-    {
-      passwordTokenHash: hashToken(body.token),
-      passwordTokenExpiresAt: { $gt: new Date() },
-      status: { $ne: "disabled" },
-    },
-    {
-      $set: {
-        passwordHash: await bcrypt.hash(body.password, 12),
-        status: "active",
+  const staff = await change(
+    StaffTable,
+    [
+      {
+        passwordTokenHash: hashToken(body.token),
+        status: ["invited", "active"],
       },
-      $unset: { passwordTokenHash: 1, passwordTokenExpiresAt: 1 },
+      gt(StaffTable.passwordTokenExpiresAt, new Date()),
+    ],
+    {
+      passwordHash: await bcrypt.hash(body.password, 12),
+      status: "active",
+      passwordTokenHash: null,
+      passwordTokenExpiresAt: null,
     },
-    { returnDocument: "after" },
   );
   if (!staff) {
     throw new HttpError(400, "This link has expired. Please ask for a new one");

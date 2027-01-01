@@ -1,9 +1,11 @@
-import { Schema, model } from "mongoose";
+import { mysqlTable, varchar } from "drizzle-orm/mysql-core";
+import { primaryId, timestamps } from "../db/columns";
 
 // Why guests leave. It never says who.
-const AccountDeletionsSchema = new Schema(
-  { reason: { type: String, required: true } },
-  { timestamps: true },
-);
+const AccountDeletionsTable = mysqlTable("account_deletions", {
+  _id: primaryId(),
+  reason: varchar({ length: 50 }).notNull(),
+  ...timestamps(),
+});
 
-export default model("AccountDeletions", AccountDeletionsSchema);
+export default AccountDeletionsTable;

@@ -1,27 +1,27 @@
-import { MongoMemoryServer } from "mongodb-memory-server";
-import mongoose from "mongoose";
 import request from "supertest";
+import { beforeEach, describe, expect, it } from "vitest";
+import { isNotNull } from "drizzle-orm";
 import {
-  afterAll,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-} from "vitest";
+  count,
+  create,
+  find,
+  findById,
+  remove,
+  update,
+} from "../src/db/queries";
 import app from "../src/app";
-import ApartmentsModel from "../src/models/apartments.model";
-import BookingRulesModel from "../src/models/bookingRules.model";
-import BookingsModel from "../src/models/bookings.model";
-import ChangeRequestsModel from "../src/models/changeRequests.model";
-import GuestsModel from "../src/models/guests.model";
-import NightsModel from "../src/models/nights.model";
-import StaffModel from "../src/models/staff.model";
+import ApartmentsTable from "../src/models/apartments.model";
+import BookingRulesTable from "../src/models/bookingRules.model";
+import BookingsTable from "../src/models/bookings.model";
+import ChangeRequestsTable from "../src/models/changeRequests.model";
+import GuestsTable from "../src/models/guests.model";
+import NightsTable from "../src/models/nights.model";
+import StaffTable from "../src/models/staff.model";
 import { confirmBooking } from "../src/utils/bookings";
 import { addDays, cairoTime, todayInCairo } from "../src/utils/pricing";
 import { startSession } from "../src/utils/sessions";
+import { clearTables, createAll } from "./helpers";
 
-let mongo: MongoMemoryServer;
 let apartmentId: string;
 const tokens: Record<string, string> = {};
 const today = todayInCairo();
@@ -60,7 +60,8 @@ const bookAndPay = async (from: number, to: number, as = "ahmed") => {
 // Moves a booking in time, as if it had been made days ago.
 const moveTo = async (id: string, from: number, to: number) => {
   const nights = Array.from({ length: to - from }, (_, i) => D(from + i));
-  await BookingsModel.updateOne(
+  await update(
+    BookingsTable,
     { _id: id },
     {
       checkIn: D(from),
@@ -68,8 +69,9 @@ const moveTo = async (id: string, from: number, to: number) => {
       nights: nights.map((date) => ({ date, price: 1000 })),
     },
   );
-  await NightsModel.deleteMany({ holderId: id });
-  await NightsModel.insertMany(
+  await remove(NightsTable, { holderId: id });
+  await createAll(
+    NightsTable,
     nights.map((night) => ({ apartmentId, night, holderId: id })),
   );
 };
@@ -80,23 +82,10 @@ const taken = async (from: number, to: number) =>
     )
   ).body.takenNights;
 
-beforeAll(async () => {
-  mongo = await MongoMemoryServer.create();
-  await mongoose.connect(mongo.getUri());
-  await Promise.all(Object.values(mongoose.models).map((m) => m.init()));
-});
-
-afterAll(async () => {
-  await mongoose.disconnect();
-  await mongo?.stop();
-});
-
 beforeEach(async () => {
-  await Promise.all(
-    Object.values(mongoose.models).map((m) => m.deleteMany({})),
-  );
+  await clearTables();
   for (const name of ["ahmed", "mona"]) {
-    const guest = await GuestsModel.create({
+    const guest = await create(GuestsTable, {
       email: `${name}@example.com`,
       fullName: name,
       phone: "01000000000",
@@ -109,7 +98,7 @@ beforeEach(async () => {
     ["accountant", "accountant"],
     ["content", "content_manager"],
   ]) {
-    const staff = await StaffModel.create({
+    const staff = await create(StaffTable, {
       name,
       email: `${name}@example.com`,
       role,
@@ -117,7 +106,7 @@ beforeEach(async () => {
     });
     tokens[name] = (await startSession("staff", staff._id, 600)).accessToken;
   }
-  const apartment = await ApartmentsModel.create({
+  const apartment = await create(ApartmentsTable, {
     longitude: 31.4,
     latitude: 30,
     area: 140,
@@ -128,7 +117,7 @@ beforeEach(async () => {
     details: [{ lang: "en", title: "Olive Suite", address: "Building 31" }],
     checkInGuide: { wifiName: "RR_31", wifiPassword: "secret" },
   });
-  apartmentId = apartment.id;
+  apartmentId = apartment._id;
 });
 
 describe("Booking", () => {
@@ -152,7 +141,7 @@ describe("Booking", () => {
       amountPaid: 3000,
     });
     expect(JSON.stringify(mine.body)).not.toMatch(/doorCode|secret/);
-    expect(await NightsModel.countDocuments({ expiresAt: null })).toBe(3);
+    expect(await count(NightsTable, { expiresAt: null })).toBe(3);
   });
 
   it("lets only one of many simultaneous bookings take the same nights", async () => {
@@ -166,7 +155,7 @@ describe("Booking", () => {
     expect(statuses.filter((s) => s === 201)).toHaveLength(1);
     expect(statuses.filter((s) => s === 409)).toHaveLength(11);
     const winner = results.find((r) => r.status === 201)!.body;
-    expect(await NightsModel.countDocuments()).toBe(winner.nightCount);
+    expect(await count(NightsTable)).toBe(winner.nightCount);
   });
 
   it("allows check-in on another guest's check-out day", async () => {
@@ -178,8 +167,8 @@ describe("Booking", () => {
   it("frees the dates when the payment time ends", async () => {
     const { body } = await book(10, 13);
     const past = new Date(Date.now() - 1000);
-    await BookingsModel.updateOne({ _id: body._id }, { holdExpiresAt: past });
-    await NightsModel.updateMany({}, { expiresAt: past });
+    await update(BookingsTable, { _id: body._id }, { holdExpiresAt: past });
+    await update(NightsTable, {}, { expiresAt: past });
     expect(await taken(9, 14)).toEqual([]);
     expect((await book(11, 12, "mona")).status).toBe(201);
     expect((await get("ahmed", `/bookings/${body._id}`)).body.status).toBe(
@@ -187,33 +176,33 @@ describe("Booking", () => {
     );
     // A late payment can't take back nights that someone else has now.
     expect((await pay(body._id)).status).toBe(409);
-    expect((await NightsModel.find({ expiresAt: null })).length).toBe(0);
+    expect((await find(NightsTable, { expiresAt: null })).length).toBe(0);
   });
 
   it("accepts a late payment when the dates are still free", async () => {
     const { body } = await book(10, 13);
     const past = new Date(Date.now() - 1000);
-    await BookingsModel.updateOne({ _id: body._id }, { holdExpiresAt: past });
-    await NightsModel.deleteMany({});
+    await update(BookingsTable, { _id: body._id }, { holdExpiresAt: past });
+    await remove(NightsTable, {});
     expect((await pay(body._id)).body.status).toBe("confirmed");
     expect(await taken(9, 14)).toHaveLength(3);
   });
 
   it("confirms once when the same payment is reported twice", async () => {
     const { body } = await book(10, 13);
-    const id = new mongoose.Types.ObjectId(body._id as string);
+    const id = body._id as string;
     const [a, b] = await Promise.all([
       confirmBooking(id, { amount: 3000 }),
       confirmBooking(id, { amount: 3000 }),
     ]);
     expect(a.doorCode).toBe(b.doorCode);
-    expect((await BookingsModel.findById(id))!.amountPaid).toBe(3000);
+    expect((await findById(BookingsTable, id))!.amountPaid).toBe(3000);
   });
 
   it("applies the rules and the limit on unpaid bookings", async () => {
     expect((await book(10, 13, "ahmed", { adults: 5 })).status).toBe(400);
     expect((await book(-1, 3)).status).toBe(400);
-    await GuestsModel.updateOne({ fullName: "mona" }, { fullName: "" });
+    await update(GuestsTable, { fullName: "mona" }, { fullName: "" });
     expect((await book(1, 2, "mona")).status).toBe(409);
     for (const start of [1, 3, 5]) {
       expect((await book(start, start + 1)).status).toBe(201);
@@ -253,9 +242,7 @@ describe("Check-in guide", () => {
     const id = await bookAndPay(10, 13);
     const early = await get("ahmed", `/bookings/${id}/guide`);
     expect(early.status).toBe(409);
-    expect(early.body.availableAt).toBe(
-      cairoTime(D(9), "14:00").toISOString(),
-    );
+    expect(early.body.availableAt).toBe(cairoTime(D(9), "14:00").toISOString());
     await post("manager", `/bookings/manage/${id}/send-guide`);
     const code = await put("manager", `/bookings/manage/${id}/door-code`, {
       code: "5093",
@@ -341,9 +328,13 @@ describe("Cancelling", () => {
 describe("Changing dates", () => {
   it("extends after approval and payment of the difference", async () => {
     const id = await bookAndPay(10, 13);
-    await ApartmentsModel.updateOne({}, { price: 1500 });
+    await update(ApartmentsTable, {}, { price: 1500 });
     const body = { type: "extend", checkOut: D(15) };
-    const preview = await post("ahmed", `/bookings/${id}/changes/preview`, body);
+    const preview = await post(
+      "ahmed",
+      `/bookings/${id}/changes/preview`,
+      body,
+    );
     // Nights already booked keep their old price.
     expect(preview.body).toMatchObject({ total: 6000, difference: 3000 });
     const change = await post("ahmed", `/bookings/${id}/changes`, body);
@@ -365,7 +356,7 @@ describe("Changing dates", () => {
       amountPaid: 6000,
       openChange: null,
     });
-    expect(await NightsModel.countDocuments({ expiresAt: null })).toBe(5);
+    expect(await count(NightsTable, { expiresAt: null })).toBe(5);
   });
 
   it("gives back the extra nights when the difference isn't paid", async () => {
@@ -377,8 +368,10 @@ describe("Changing dates", () => {
     });
     expect(change.body.status).toBe("awaiting_payment");
     const past = new Date(Date.now() - 1000);
-    await ChangeRequestsModel.updateOne({}, { holdExpiresAt: past });
-    await NightsModel.updateMany({ expiresAt: { $ne: null } }, { expiresAt: past });
+    await update(ChangeRequestsTable, {}, { holdExpiresAt: past });
+    await update(NightsTable, isNotNull(NightsTable.expiresAt), {
+      expiresAt: past,
+    });
     expect(await taken(9, 16)).toHaveLength(3);
     expect((await get("ahmed", `/bookings/${id}`)).body).toMatchObject({
       checkOut: D(13),
@@ -441,7 +434,12 @@ describe("Changing dates", () => {
 
 describe("Calendar and rules", () => {
   it("blocks dates by hand for website bookings and frees them", async () => {
-    const block = { apartmentId, from: D(10), to: D(12), reason: "website_booking" };
+    const block = {
+      apartmentId,
+      from: D(10),
+      to: D(12),
+      reason: "website_booking",
+    };
     const created = await post("manager", "/calendar/blocks", block);
     expect(created.status).toBe(201);
     expect((await book(11, 13)).status).toBe(409);
@@ -471,8 +469,11 @@ describe("Calendar and rules", () => {
       checkInTime: "15:00",
       minStay: 2,
     });
-    expect(saved.body).toMatchObject({ serviceFee: 500, checkOutTime: "12:00" });
-    expect(await BookingRulesModel.countDocuments()).toBe(1);
+    expect(saved.body).toMatchObject({
+      serviceFee: 500,
+      checkOutTime: "12:00",
+    });
+    expect(await count(BookingRulesTable)).toBe(1);
     expect((await book(10, 11)).body).toMatchObject({ minStay: 2 });
     expect((await book(10, 12)).body).toMatchObject({
       total: 2500,
@@ -483,7 +484,7 @@ describe("Calendar and rules", () => {
   });
 
   it("lets staff add a paid booking from a phone call", async () => {
-    await ApartmentsModel.updateOne({}, { bookingsPaused: true });
+    await update(ApartmentsTable, {}, { bookingsPaused: true });
     const res = await post("manager", "/bookings/manage", {
       apartmentId,
       guestName: "Salma Ahmed",

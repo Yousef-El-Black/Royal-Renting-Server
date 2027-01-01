@@ -1,26 +1,17 @@
-import { MongoMemoryServer } from "mongodb-memory-server";
-import mongoose from "mongoose";
 import sharp from "sharp";
 import request from "supertest";
-import {
-  afterAll,
-  afterEach,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  vi,
-} from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { db } from "../src/db";
+import { count, create as createRow, findById } from "../src/db/queries";
 import app from "../src/app";
-import AmenitiesModel from "../src/models/amenities.model";
-import ApartmentsModel from "../src/models/apartments.model";
-import AreasModel from "../src/models/areas.model";
-import StaffModel from "../src/models/staff.model";
+import AmenitiesTable from "../src/models/amenities.model";
+import ApartmentsTable from "../src/models/apartments.model";
+import AreasTable from "../src/models/areas.model";
+import StaffTable from "../src/models/staff.model";
 import { addDays, priceStay, todayInCairo } from "../src/utils/pricing";
 import { startSession } from "../src/utils/sessions";
+import { clearTables, createAll } from "./helpers";
 
-let mongo: MongoMemoryServer;
 let token: string;
 const api = request(app);
 const auth = () => ({ Authorization: `Bearer ${token}` });
@@ -63,22 +54,9 @@ const uploadPhoto = async () => {
 };
 const imagePath = (id: string) => `/api/images/${id}`;
 
-beforeAll(async () => {
-  mongo = await MongoMemoryServer.create();
-  await mongoose.connect(mongo.getUri());
-  await Promise.all(Object.values(mongoose.models).map((m) => m.init()));
-});
-
-afterAll(async () => {
-  await mongoose.disconnect();
-  await mongo?.stop();
-});
-
 beforeEach(async () => {
-  await Promise.all(
-    Object.values(mongoose.models).map((m) => m.deleteMany({})),
-  );
-  const staff = await StaffModel.create({
+  await clearTables();
+  const staff = await createRow(StaffTable, {
     name: "Mai",
     email: "content@example.com",
     role: "content_manager",
@@ -237,9 +215,11 @@ describe("Apartments", () => {
   });
 
   it("still shows apartments saved before the new fields existed", async () => {
-    await ApartmentsModel.collection.insertOne({
+    await createRow(ApartmentsTable, {
       ...base,
-      details: [{ lang: "en", title: "Old", address: "x", amenities: ["Wi-Fi"] }],
+      details: [
+        { lang: "en", title: "Old", address: "x", amenities: ["Wi-Fi"] },
+      ],
     });
     const res = await api.get("/api/apartments/search");
     expect(res.body.apartments).toMatchObject([
@@ -251,7 +231,9 @@ describe("Apartments", () => {
     for (let i = 1; i <= 12; i += 1) await create(named(`Apartment ${i}`));
     const second = await api.get("/api/apartments/page?page=2");
     expect(titles(second.body)).toEqual(["Apartment 11", "Apartment 12"]);
-    expect((await api.get("/api/apartments/page?page=x")).body).toHaveLength(10);
+    expect((await api.get("/api/apartments/page?page=x")).body).toHaveLength(
+      10,
+    );
     const search = await api.get("/api/apartments/search?page=2&limit=5");
     expect(search.body).toMatchObject({ total: 12, page: 2, pages: 3 });
     expect(search.body.apartments).toHaveLength(5);
@@ -270,12 +252,12 @@ describe("Apartments", () => {
     const { _id } = await create();
     const res = await api.delete(`/api/apartments/${_id}`).set(auth());
     expect(res.body).toEqual({ message: "Apartment deleted successfully" });
-    expect(await ApartmentsModel.countDocuments()).toBe(0);
+    expect(await count(ApartmentsTable)).toBe(0);
   });
 
   it("returns 500 without details when the database fails", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
-    vi.spyOn(ApartmentsModel, "find").mockImplementation(() => {
+    vi.spyOn(db, "select").mockImplementation(() => {
       throw new Error("database unavailable");
     });
     const res = await api.get("/api/apartments");
@@ -287,33 +269,37 @@ describe("Apartments", () => {
 describe("Search", () => {
   it("filters by every field in the app's filter sheet", async () => {
     const name = (en: string) => ({ ar: `${en} ع`, en });
-    const zayed = await AreasModel.create({
+    const zayed = await createRow(AreasTable, {
       name: name("Sheikh Zayed"),
       city: name("Giza"),
     });
-    const [wifi, pool] = await AmenitiesModel.create([
+    const [wifi, pool] = await createAll(AmenitiesTable, [
       { name: name("Fast Wi-Fi") },
       { name: name("Pool") },
     ]);
     await create({
       ...named("Lotus"),
-      areaId: zayed.id,
-      amenityIds: [wifi.id, pool.id],
+      areaId: zayed._id,
+      amenityIds: [wifi._id, pool._id],
       bedrooms: 5,
       price: 4600,
       guestCapacity: 8,
     });
-    await create({ amenityIds: [wifi.id] });
+    await create({ amenityIds: [wifi._id] });
 
     const search = async (query: string) =>
-      titles((await api.get(`/api/apartments/search?${query}`)).body.apartments);
+      titles(
+        (await api.get(`/api/apartments/search?${query}`)).body.apartments,
+      );
     expect(await search("minPrice=4000&maxPrice=5000")).toEqual(["Lotus"]);
     expect(await search("minPrice=&maxPrice=4000")).toEqual(["Olive Suite"]);
     expect(await search("bedrooms=4")).toEqual(["Lotus"]);
     expect(await search("bedrooms=2")).toEqual(["Olive Suite"]);
     expect(await search("guests=6")).toEqual(["Lotus"]);
-    expect(await search(`areaId=${zayed.id}`)).toEqual(["Lotus"]);
-    expect(await search(`amenities=${wifi.id},${pool.id}`)).toEqual(["Lotus"]);
+    expect(await search(`areaId=${zayed._id}`)).toEqual(["Lotus"]);
+    expect(await search(`amenities=${wifi._id},${pool._id}`)).toEqual([
+      "Lotus",
+    ]);
     expect(await search("q=giza")).toEqual(["Lotus"]);
     expect(await search("q=olive")).toEqual(["Olive Suite"]);
     expect(await search("q=.*")).toEqual([]);
@@ -326,11 +312,17 @@ describe("Search", () => {
   });
 
   it("sorts by staff order, price and distance", async () => {
-    const near = await create({ ...named("Near"), price: 5000, latitude: 30.1 });
+    const near = await create({
+      ...named("Near"),
+      price: 5000,
+      latitude: 30.1,
+    });
     const far = await create({ ...named("Far"), price: 2000, latitude: 31 });
     const mid = await create({ ...named("Mid"), price: 3000, latitude: 30.5 });
     const search = async (query: string) =>
-      titles((await api.get(`/api/apartments/search?${query}`)).body.apartments);
+      titles(
+        (await api.get(`/api/apartments/search?${query}`)).body.apartments,
+      );
 
     expect(await search("")).toEqual(["Near", "Far", "Mid"]);
     await api
@@ -522,13 +514,12 @@ describe("Areas and amenities", () => {
     expect((await api.delete(areaPath).set(auth())).status).toBe(409);
     await api.put(areaPath).set(auth()).send({ visible: false }).expect(200);
     expect((await api.get("/api/areas")).body).toEqual([]);
-    expect((await api.get("/api/areas/manage").set(auth())).body).toHaveLength(1);
+    expect((await api.get("/api/areas/manage").set(auth())).body).toHaveLength(
+      1,
+    );
 
-    await api
-      .delete(`/api/amenities/${pool.body._id}`)
-      .set(auth())
-      .expect(200);
-    expect((await ApartmentsModel.findById(_id))!.amenityIds).toHaveLength(0);
+    await api.delete(`/api/amenities/${pool.body._id}`).set(auth()).expect(200);
+    expect((await findById(ApartmentsTable, _id))!.amenityIds).toHaveLength(0);
     expect((await api.post("/api/areas").send({})).status).toBe(401);
   });
 });

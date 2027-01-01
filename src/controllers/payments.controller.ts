@@ -1,9 +1,12 @@
 import { Request, Response } from "express";
-import { PipelineStage } from "mongoose";
+import { SQL, and, desc, eq, lt, or } from "drizzle-orm";
 import { z } from "zod";
-import BookingsModel from "../models/bookings.model";
-import CarBookingsModel from "../models/carBookings.model";
-import ChangeRequestsModel from "../models/changeRequests.model";
+import { db } from "../db";
+import { change, contains, find, findOne, pageOf, within } from "../db/queries";
+import BookingsTable, { Activity, activity } from "../models/bookings.model";
+import CarBookingsTable, { CANCEL_PENDING } from "../models/carBookings.model";
+import ChangeRequestsTable from "../models/changeRequests.model";
+import PaymentsTable from "../models/payments.model";
 import { expireUnpaid } from "../utils/bookings";
 import { expireUnpaidCars } from "../utils/carBookings";
 import { HttpError } from "../utils/httpError";
@@ -11,27 +14,24 @@ import { pickText, requestLanguage } from "../utils/locale";
 import { objectId } from "../utils/objectId";
 import { between, periodQuery, readPeriod } from "../utils/periods";
 import {
+  COUNT,
+  TOTAL,
+  TRANSACTIONS,
   Transaction,
+  findTransactions,
   totalsByStatus,
-  transactions,
 } from "../utils/transactions";
 
 const PAGE_SIZE = 10;
-const escapeRegex = (text: string) =>
-  text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 // Refunds that guests asked for and nobody approved yet.
 const awaitingApproval = async () => {
   const [stays, cars] = await Promise.all([
-    ChangeRequestsModel.find({
-      status: "pending",
-      type: "cancel",
-      difference: { $lt: 0 },
-    }),
-    CarBookingsModel.find({
-      status: "confirmed",
-      "cancelRequest.status": "pending",
-    }),
+    find(ChangeRequestsTable, [
+      { status: "pending", type: "cancel" },
+      lt(ChangeRequestsTable.difference, 0),
+    ]),
+    find(CarBookingsTable, [{ status: "confirmed" }, CANCEL_PENDING]),
   ]);
   const amounts = [
     ...stays.map(({ difference }) => -difference),
@@ -44,13 +44,11 @@ const awaitingApproval = async () => {
 };
 
 const toSend = async () => {
-  const [found] = await transactions<{ amount: number; count: number }>(
-    { $match: { status: "refund_pending" } },
-    {
-      $group: { _id: null, amount: { $sum: "$amount" }, count: { $sum: 1 } },
-    },
-  );
-  return { amount: found?.amount ?? 0, count: found?.count ?? 0 };
+  const [{ amount, count }] = await db
+    .select({ amount: TOTAL, count: COUNT })
+    .from(TRANSACTIONS)
+    .where(eq(TRANSACTIONS.status, "refund_pending"));
+  return { amount: amount ?? 0, count };
 };
 
 export const getPaymentsQuery = periodQuery.extend({
@@ -65,44 +63,39 @@ export const getPaymentsController = async (req: Request, res: Response) => {
   await Promise.all([expireUnpaid(), expireUnpaidCars()]);
   const { current } = readPeriod(query);
   const at = between(current);
-  const search = q && { $regex: escapeRegex(q), $options: "i" };
-  const kinds: Record<typeof tab, object> = {
-    all: {},
-    successful: { kind: "payment" },
-    pending: { kind: "awaiting" },
-    refunds: { kind: "refund" },
+  const kinds: Record<typeof tab, SQL | undefined> = {
+    all: undefined,
+    successful: eq(TRANSACTIONS.kind, "payment"),
+    pending: eq(TRANSACTIONS.kind, "awaiting"),
+    refunds: eq(TRANSACTIONS.kind, "refund"),
   };
-  // A refund that still has to be sent stays in the list, however old it is.
-  const match: PipelineStage.Match = {
-    $match: {
-      $and: [
-        kinds[tab],
-        { $or: [{ at }, { status: "refund_pending" }] },
-        search
-          ? {
-              $or: [
-                { number: search },
-                { bookingNumber: search },
-                { guestName: search },
-              ],
-            }
-          : {},
-      ],
-    },
-  };
-  const [totals, awaiting, refundsToSend, [counted], rows] = await Promise.all([
-    totalsByStatus(at.$gte, at.$lt),
-    awaitingApproval(),
-    toSend(),
-    transactions<{ total: number }>(match, { $count: "total" }),
-    transactions(
-      match,
-      { $sort: { at: -1, number: -1, bookingNumber: -1 } },
-      { $skip: (page - 1) * PAGE_SIZE },
-      { $limit: PAGE_SIZE },
-    ),
-  ]);
-  const total = counted?.total ?? 0;
+  const filter = and(
+    kinds[tab],
+    // A refund that still has to be sent stays in the list, however old it is.
+    or(within(TRANSACTIONS.at, at), eq(TRANSACTIONS.status, "refund_pending")),
+    q
+      ? or(
+          contains(TRANSACTIONS.number, q),
+          contains(TRANSACTIONS.bookingNumber, q),
+          contains(TRANSACTIONS.guestName, q),
+        )
+      : undefined,
+  );
+  const [totals, awaiting, refundsToSend, [{ total }], rows] =
+    await Promise.all([
+      totalsByStatus(at),
+      awaitingApproval(),
+      toSend(),
+      db.select({ total: COUNT }).from(TRANSACTIONS).where(filter),
+      findTransactions(filter, {
+        orderBy: [
+          desc(TRANSACTIONS.at),
+          desc(TRANSACTIONS.number),
+          desc(TRANSACTIONS.bookingNumber),
+        ],
+        ...pageOf(page, PAGE_SIZE),
+      }),
+    ]);
   const language = requestLanguage(req);
   res.json({
     period: current,
@@ -123,33 +116,22 @@ export const getPaymentsController = async (req: Request, res: Response) => {
 export const markRefundedController = async (req: Request, res: Response) => {
   const id = objectId.safeParse(req.params.id);
   if (!id.success) throw new HttpError(404, "Refund not found");
-  const pending = {
-    refunds: { $elemMatch: { _id: id.data, status: "pending" as const } },
-  };
-  const update = {
-    $set: {
-      "refunds.$.status": "done",
-      "refunds.$.doneAt": new Date(),
-      "refunds.$.doneBy": req.staff!.name,
-    },
-    $push: {
-      activity: {
-        type: "refund_sent",
-        at: new Date(),
-        staffName: req.staff!.name,
-      },
-    },
-  };
-  const done =
-    (await BookingsModel.findOneAndUpdate(pending, update)) ??
-    (await CarBookingsModel.findOneAndUpdate(pending, update));
-  if (!done) {
-    const [exists] = await transactions({
-      $match: { _id: id.data, kind: "refund" },
-    });
-    throw exists
-      ? new HttpError(409, "This refund was already sent")
-      : new HttpError(404, "Refund not found");
+  const refund = await findOne(PaymentsTable, { _id: id.data, kind: "refund" });
+  if (!refund) throw new HttpError(404, "Refund not found");
+  const staffName = req.staff!.name;
+  const done = await change(
+    PaymentsTable,
+    { _id: refund._id, status: "refund_pending" },
+    { status: "refunded", at: new Date(), staffName },
+  );
+  if (!done) throw new HttpError(409, "This refund was already sent");
+  const log = ({ activity: old }: { activity: Activity[] }) => ({
+    activity: [...old, activity("refund_sent", staffName)],
+  });
+  if (refund.bookingType === "car") {
+    await change(CarBookingsTable, { _id: refund.bookingId }, log);
+  } else {
+    await change(BookingsTable, { _id: refund.bookingId }, log);
   }
   res.json({ message: "Refund marked as sent" });
 };

@@ -1,14 +1,14 @@
-import { Schema, model } from "mongoose";
-import { localTextField } from "./localText";
+import { boolean, int, mysqlTable, varchar } from "drizzle-orm/mysql-core";
+import { json, primaryId, timestamps } from "../db/columns";
+import { LocalText } from "../utils/locale";
 
-const AmenitiesSchema = new Schema(
-  {
-    name: { ...localTextField, required: true },
-    icon: { type: String, trim: true, default: "" },
-    visible: { type: Boolean, default: true },
-    sortOrder: { type: Number, default: 0 },
-  },
-  { timestamps: true },
-);
+const AmenitiesTable = mysqlTable("amenities", {
+  _id: primaryId(),
+  name: json<LocalText>().notNull(),
+  icon: varchar({ length: 100 }).notNull().default(""),
+  visible: boolean().notNull().default(true),
+  sortOrder: int().notNull().default(0),
+  ...timestamps(),
+});
 
-export default model("Amenities", AmenitiesSchema);
+export default AmenitiesTable;

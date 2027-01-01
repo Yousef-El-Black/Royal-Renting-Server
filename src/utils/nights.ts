@@ -1,99 +1,116 @@
-import { Types } from "mongoose";
-import NightsModel from "../models/nights.model";
+import {
+  asc,
+  gt,
+  gte,
+  isNotNull,
+  isNull,
+  lt,
+  lte,
+  notInArray,
+  or,
+} from "drizzle-orm";
+import { Transaction, db } from "../db";
+import {
+  find,
+  isDuplicate,
+  matching,
+  remove,
+  transaction,
+  update,
+} from "../db/queries";
+import NightsTable from "../models/nights.model";
 import { HttpError } from "./httpError";
 
-const notExpired = () => ({
-  $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date() } }],
-});
+const notExpired = () =>
+  or(isNull(NightsTable.expiresAt), gt(NightsTable.expiresAt, new Date()));
 
-export const takenNights = (
-  apartmentIds: Types.ObjectId[],
-  from: string,
-  to: string,
-) =>
-  NightsModel.find({
-    apartmentId: { $in: apartmentIds },
-    night: { $gte: from, $lt: to },
-    ...notExpired(),
-  })
-    .sort({ night: 1 })
-    .lean();
+const between = (from: string, to: string) => [
+  gte(NightsTable.night, from),
+  lt(NightsTable.night, to),
+  notExpired(),
+];
 
-export const busyApartments = (from: string, to: string) =>
-  NightsModel.find({
-    night: { $gte: from, $lt: to },
-    ...notExpired(),
-  }).distinct("apartmentId");
+export const takenNights = (apartmentId: string, from: string, to: string) =>
+  find(NightsTable, [{ apartmentId }, ...between(from, to)], {
+    orderBy: [asc(NightsTable.night)],
+  });
 
-// Takes every night or none. They stay taken until "expiresAt", so a crash
-// can't block them for good. Call keepNights to make them permanent.
-export const takeNights = async (
-  apartmentId: Types.ObjectId,
+export const busyApartments = async (from: string, to: string) => {
+  const rows = await db
+    .selectDistinct({ apartmentId: NightsTable.apartmentId })
+    .from(NightsTable)
+    .where(matching(NightsTable, between(from, to)));
+  return rows.map(({ apartmentId }) => apartmentId);
+};
+
+const inMinutes = (minutes: number) => new Date(Date.now() + minutes * 60_000);
+
+const take = async (
+  tx: Transaction,
+  apartmentId: string,
   nights: string[],
-  holderId: Types.ObjectId,
-  expiresAt = new Date(Date.now() + 5 * 60_000),
+  holderId: string,
+  expiresAt: Date,
 ) => {
   if (!nights.length) return;
-  // MongoDB removes expired documents about once a minute. Don't wait for it.
-  await NightsModel.deleteMany({
-    apartmentId,
-    night: { $in: nights },
-    expiresAt: { $lte: new Date() },
-  });
-  // Inserted in date order, so of two overlapping requests one always succeeds.
-  const taken = [...nights].sort().map((night) => ({
-    _id: new Types.ObjectId(),
-    apartmentId,
-    night,
-    holderId,
-    expiresAt,
-  }));
-  try {
-    await NightsModel.insertMany(taken, { ordered: true });
-  } catch (err) {
-    await NightsModel.deleteMany({ _id: { $in: taken.map(({ _id }) => _id) } });
-    if ((err as { code?: number }).code === 11000) {
-      throw new HttpError(409, "The apartment isn't free on these dates");
-    }
-    throw err;
-  }
-};
-
-export const releaseNights = (holderId: Types.ObjectId, keep: string[] = []) =>
-  NightsModel.deleteMany({ holderId, night: { $nin: keep } });
-
-export const finishKeeping = (holderId: Types.ObjectId) =>
-  NightsModel.updateMany({ holderId }, { $unset: { expiresAt: 1 } });
-
-// Makes the nights permanent and gives them to the booking. Nights whose time
-// ran out are taken again if they are still free.
-export const keepNights = async (
-  apartmentId: Types.ObjectId,
-  nights: string[],
-  holderId: Types.ObjectId,
-  previousHolderId = holderId,
-) => {
-  const mine = { apartmentId, night: { $in: nights }, holderId };
-  const alreadyKept = await NightsModel.find({
-    ...mine,
-    expiresAt: null,
-  }).distinct("night");
-  await NightsModel.updateMany(
-    { ...mine, holderId: { $in: [holderId, previousHolderId] } },
-    { $set: { holderId }, $unset: { expiresAt: 1 } },
+  // Expired rows are removed about once a minute. Don't wait for it.
+  await remove(
+    NightsTable,
+    [{ apartmentId, night: nights }, lte(NightsTable.expiresAt, new Date())],
+    tx,
   );
-  const held = await NightsModel.find(mine).distinct("night");
-  const missing = nights.filter((night) => !held.includes(night));
-  if (!missing.length) return;
   try {
-    await takeNights(apartmentId, missing, holderId);
-  } catch (err) {
-    // Let go of the rest soon. Not at once: if the same payment is being
-    // confirmed twice, the other call may be about to succeed.
-    await NightsModel.updateMany(
-      { ...mine, night: { $in: nights, $nin: alreadyKept } },
-      { $set: { expiresAt: new Date(Date.now() + 60_000) } },
+    await tx.insert(NightsTable).values(
+      // In date order, so of two overlapping requests one always succeeds.
+      [...nights]
+        .sort()
+        .map((night) => ({ apartmentId, night, holderId, expiresAt })),
     );
-    throw err;
+  } catch (err) {
+    if (!isDuplicate(err)) throw err;
+    throw new HttpError(409, "The apartment isn't free on these dates");
   }
 };
+
+// Takes every night or none. They stay taken until "expiresAt", so a crash
+// can't block them for good. Call finishKeeping to make them permanent.
+export const takeNights = (
+  apartmentId: string,
+  nights: string[],
+  holderId: string,
+  expiresAt = inMinutes(5),
+) => transaction((tx) => take(tx, apartmentId, nights, holderId, expiresAt));
+
+export const releaseNights = (holderId: string, keep: string[] = []) =>
+  remove(NightsTable, [{ holderId }, notInArray(NightsTable.night, keep)]);
+
+export const finishKeeping = (holderId: string) =>
+  update(NightsTable, { holderId }, { expiresAt: null });
+
+// Gives the nights to the booking, until finishKeeping. Nights whose time ran
+// out are taken again if they are still free. If not, nothing changes.
+export const keepNights = (
+  apartmentId: string,
+  nights: string[],
+  holderId: string,
+  previousHolderId = holderId,
+) =>
+  transaction(async (tx) => {
+    const mine = {
+      apartmentId,
+      night: nights,
+      holderId: [holderId, previousHolderId],
+    };
+    await update(
+      NightsTable,
+      [mine, isNotNull(NightsTable.expiresAt)],
+      { expiresAt: inMinutes(5) },
+      tx,
+    );
+    await update(NightsTable, mine, { holderId }, tx);
+    const held = await find(NightsTable, mine, {}, tx);
+    const missing = nights.filter(
+      (night) => !held.some((row) => row.night === night),
+    );
+    await take(tx, apartmentId, missing, holderId, inMinutes(5));
+  });

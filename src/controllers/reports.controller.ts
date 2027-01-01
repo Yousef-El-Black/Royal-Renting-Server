@@ -1,14 +1,16 @@
+import { and, asc, desc, eq, gt, ne } from "drizzle-orm";
 import { Request, Response } from "express";
 import { z } from "zod";
+import { count, find, findOne, upsert, within } from "../db/queries";
 import { exportText, ExportText } from "../config/exportTexts";
 import { can } from "../middleware/auth";
-import AppVisitsModel, { PLATFORMS } from "../models/appVisits.model";
-import BookingsModel from "../models/bookings.model";
-import CarBookingsModel from "../models/carBookings.model";
-import ChangeRequestsModel from "../models/changeRequests.model";
-import GuestsModel from "../models/guests.model";
-import IdDocumentsModel from "../models/idDocuments.model";
-import ReviewsModel from "../models/reviews.model";
+import AppVisitsTable, { PLATFORMS } from "../models/appVisits.model";
+import BookingsTable from "../models/bookings.model";
+import CarBookingsTable, { CANCEL_PENDING } from "../models/carBookings.model";
+import ChangeRequestsTable from "../models/changeRequests.model";
+import GuestsTable from "../models/guests.model";
+import IdDocumentsTable from "../models/idDocuments.model";
+import ReviewsTable from "../models/reviews.model";
 import { expireUnpaid } from "../utils/bookings";
 import { toBookingList } from "../utils/bookingViews";
 import { expireUnpaidCars } from "../utils/carBookings";
@@ -28,7 +30,11 @@ import {
 } from "../utils/periods";
 import { addDays, cairoDay, todayInCairo } from "../utils/pricing";
 import { buildReport, revenueByType, soldBookings } from "../utils/reports";
-import { Transaction, transactions } from "../utils/transactions";
+import {
+  TRANSACTIONS,
+  Transaction,
+  findTransactions,
+} from "../utils/transactions";
 
 export const recordVisitBody = z.object({
   deviceId: z.string().regex(/^[\w-]{8,64}$/, "Send a random id"),
@@ -40,37 +46,35 @@ export const recordVisitBody = z.object({
 // Record App Visit Controller (counts phones, not people)
 export const recordVisitController = async (req: Request, res: Response) => {
   const { deviceId, platform, viewed } = recordVisitBody.parse(req.body);
-  const visit = { deviceId, day: todayInCairo() };
-  const update = { $set: { platform, ...(viewed && { viewed }) } };
-  try {
-    await AppVisitsModel.updateOne(visit, update, { upsert: true });
-  } catch (err) {
-    // Two requests created it at the same moment.
-    if ((err as { code?: number }).code !== 11000) throw err;
-    await AppVisitsModel.updateOne(visit, update);
-  }
+  const update = { platform, ...(viewed && { viewed }) };
+  await upsert(
+    AppVisitsTable,
+    { deviceId, day: todayInCairo(), ...update },
+    update,
+  );
   res.status(204).end();
 };
 
 const tasks = async () => {
   const now = new Date();
-  const withoutDriver = {
-    status: "confirmed" as const,
-    service: "with_driver" as const,
-    driverId: null,
-    dropOffAt: { $gt: now },
-  };
+  const withoutDriver = [
+    {
+      status: "confirmed" as const,
+      service: "with_driver" as const,
+      driverId: null,
+    },
+    gt(CarBookingsTable.dropOffAt, now),
+  ];
   const [changes, carCancellations, ids, cars, nextCar, reviews] =
     await Promise.all([
-      ChangeRequestsModel.countDocuments({ status: "pending" }),
-      CarBookingsModel.countDocuments({
-        status: "confirmed",
-        "cancelRequest.status": "pending",
+      count(ChangeRequestsTable, { status: "pending" }),
+      count(CarBookingsTable, [{ status: "confirmed" }, CANCEL_PENDING]),
+      count(IdDocumentsTable, { status: "pending" }),
+      count(CarBookingsTable, withoutDriver),
+      findOne(CarBookingsTable, withoutDriver, {
+        orderBy: [asc(CarBookingsTable.pickUpAt)],
       }),
-      IdDocumentsModel.countDocuments({ status: "pending" }),
-      CarBookingsModel.countDocuments(withoutDriver),
-      CarBookingsModel.findOne(withoutDriver).sort({ pickUpAt: 1 }),
-      ReviewsModel.countDocuments({ status: "pending" }),
+      count(ReviewsTable, { status: "pending" }),
     ]);
   return {
     changeRequests: changes,
@@ -82,13 +86,16 @@ const tasks = async () => {
 };
 
 const latestBookings = async (req: Request) => {
-  const latest = { sort: { createdAt: -1 as const }, limit: 5 };
+  const latest = (table: typeof BookingsTable | typeof CarBookingsTable) => ({
+    orderBy: [desc(table.createdAt), desc(table._id)],
+    limit: 5,
+  });
   const [stays, cars] = await Promise.all([
-    BookingsModel.find({}, null, latest),
-    CarBookingsModel.find({}, null, latest),
+    find(BookingsTable, {}, latest(BookingsTable)),
+    find(CarBookingsTable, {}, latest(CarBookingsTable)),
   ]);
   const created = new Map(
-    [...stays, ...cars].map((booking) => [booking.id, booking.createdAt]),
+    [...stays, ...cars].map((booking) => [booking._id, booking.createdAt]),
   );
   const list = [
     ...(await toBookingList(req, stays, true)).map((booking) => ({
@@ -100,8 +107,8 @@ const latestBookings = async (req: Request) => {
       ...booking,
     })),
   ];
-  const time = (booking: { _id: unknown }) =>
-    created.get(String(booking._id))?.getTime() ?? 0;
+  const time = (booking: { _id: string }) =>
+    created.get(booking._id)?.getTime() ?? 0;
   return list.sort((a, b) => time(b) - time(a)).slice(0, 5);
 };
 
@@ -113,22 +120,21 @@ export const getOverviewController = async (req: Request, res: Response) => {
   const seesMoney = can(req, "payments:view");
   const seesBookings =
     can(req, "bookings:manage") || can(req, "refunds:approve");
-  const confirmed = { status: "confirmed" as const };
   const [sold, use, guests, newGuests, needsAction] = await Promise.all([
     soldBookings(month),
     occupancy(month, requestLanguage(req)),
-    GuestsModel.countDocuments(),
-    GuestsModel.countDocuments({ createdAt: between(month) }),
+    count(GuestsTable),
+    count(GuestsTable, within(GuestsTable.createdAt, between(month))),
     tasks(),
   ]);
   const lastMonths = [5, 4, 3, 2, 1, 0].map(monthPeriod);
   const revenue = seesMoney
     ? await Promise.all(lastMonths.map(revenueByType))
     : null;
-  const list = async (day: object) =>
+  const list = async (day: { checkIn: string } | { checkOut: string }) =>
     toBookingList(
       req,
-      await BookingsModel.find({ ...confirmed, ...day }),
+      await find(BookingsTable, { status: "confirmed", ...day }),
       true,
     );
   res.json({
@@ -213,10 +219,10 @@ type BookingRow = {
 
 const bookingRows = async (period: Period, language: Language) => {
   await Promise.all([expireUnpaid(), expireUnpaidCars()]);
-  const made = { createdAt: between(period) };
+  const made = between(period);
   const [stays, cars] = await Promise.all([
-    BookingsModel.find(made).lean(),
-    CarBookingsModel.find(made).lean(),
+    find(BookingsTable, within(BookingsTable.createdAt, made)),
+    find(CarBookingsTable, within(CarBookingsTable.createdAt, made)),
   ]);
   const rows: BookingRow[] = [
     ...stays.map((booking) => ({
@@ -285,9 +291,12 @@ export const exportPaymentsController = async (req: Request, res: Response) => {
     { title: "date", value: (row) => moment(row.at) },
     { title: "recordedBy", value: (row) => row.staffName },
   ];
-  const rows = await transactions(
-    { $match: { at: between(periods.current), kind: { $ne: "awaiting" } } },
-    { $sort: { at: -1, number: -1 } },
+  const rows = await findTransactions(
+    and(
+      within(TRANSACTIONS.at, between(periods.current)),
+      ne(TRANSACTIONS.kind, "awaiting"),
+    ),
+    { orderBy: [desc(TRANSACTIONS.at), desc(TRANSACTIONS.number)] },
   );
   const file = await toExcel("payments", rows, columns, language);
   sendFile(res, fileName("payments", periods.current), "xlsx", file);
@@ -297,10 +306,10 @@ export const exportPaymentsController = async (req: Request, res: Response) => {
 export const exportGuestsController = async (req: Request, res: Response) => {
   const language = fileLanguage(req);
   const [guests, totals] = await Promise.all([
-    GuestsModel.find().sort({ _id: -1 }).lean(),
+    find(GuestsTable, {}, { orderBy: [desc(GuestsTable._id)] }),
     guestTotals(),
   ]);
-  const byId = new Map(totals.map((item) => [String(item._id), item]));
+  const byId = new Map(totals.map((item) => [item._id, item]));
   type Row = (typeof guests)[number];
   const columns: ExcelColumn<Row>[] = [
     { title: "guest", width: 26, value: (row) => row.fullName },
@@ -309,9 +318,9 @@ export const exportGuestsController = async (req: Request, res: Response) => {
     { title: "nationality", value: (row) => row.nationality },
     {
       title: "bookingCount",
-      value: (row) => byId.get(String(row._id))?.bookings ?? 0,
+      value: (row) => byId.get(row._id)?.bookings ?? 0,
     },
-    { title: "paid", value: (row) => byId.get(String(row._id))?.paid ?? 0 },
+    { title: "paid", value: (row) => byId.get(row._id)?.paid ?? 0 },
     { title: "status", value: (row) => exportText(row.status, language) },
     { title: "joined", value: (row) => cairoDay(row.createdAt) },
   ];
@@ -448,7 +457,9 @@ export const getReceiptController = async (req: Request, res: Response) => {
     .regex(/^PM-\d+$/)
     .safeParse(req.params.number);
   const [row] = number.success
-    ? await transactions({ $match: { number: number.data } }, { $limit: 1 })
+    ? await findTransactions(eq(TRANSACTIONS.number, number.data), {
+        limit: 1,
+      })
     : [];
   if (!row) throw new HttpError(404, "Transaction not found");
   const language = fileLanguage(req);

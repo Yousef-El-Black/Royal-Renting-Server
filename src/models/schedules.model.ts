@@ -1,22 +1,25 @@
-import { Schema, model } from "mongoose";
+import { index, mysqlTable, uniqueIndex } from "drizzle-orm/mysql-core";
+import { idColumn, moment, primaryId } from "../db/columns";
 
-// All reserved periods of one car or one driver. They share a document because
-// MongoDB changes a document in one step, so two overlapping periods can't be
-// added at the same moment.
-const SchedulesSchema = new Schema({
-  // The car or the driver.
-  _id: { type: Schema.Types.ObjectId, required: true },
-  periods: [
-    {
-      _id: false,
-      // The car booking or block that reserved the period.
-      holderId: { type: Schema.Types.ObjectId, required: true },
-      from: { type: Date, required: true },
-      to: { type: Date, required: true },
-      // Set while waiting for payment. The period is free after this time.
-      expiresAt: { type: Date, default: null },
-    },
+// The reserved periods of the cars and drivers. utils/schedules.ts adds them
+// one at a time for each car or driver, so two can't overlap.
+const SchedulesTable = mysqlTable(
+  "schedules",
+  {
+    _id: primaryId(),
+    // The car or the driver.
+    resourceId: idColumn().notNull(),
+    // The car booking or block that reserved the period.
+    holderId: idColumn().notNull(),
+    from: moment().notNull(),
+    to: moment().notNull(),
+    // Set while waiting for payment. The period is free after this time.
+    expiresAt: moment(),
+  },
+  (table) => [
+    uniqueIndex("schedules_holder").on(table.resourceId, table.holderId),
+    index("schedules_period").on(table.resourceId, table.to),
   ],
-});
+);
 
-export default model("Schedules", SchedulesSchema);
+export default SchedulesTable;

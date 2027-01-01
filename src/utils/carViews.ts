@@ -1,13 +1,15 @@
 import { Request } from "express";
+import { gt, lte } from "drizzle-orm";
+import { countBy, filled, find, within, withoutEmpty } from "../db/queries";
 import { getRules } from "../models/bookingRules.model";
-import BookingsModel from "../models/bookings.model";
-import CarBookingsModel, { CarBooking } from "../models/carBookings.model";
-import CarsModel, { Car } from "../models/cars.model";
-import CarTypesModel from "../models/carTypes.model";
-import DriversModel, { Driver } from "../models/drivers.model";
+import BookingsTable from "../models/bookings.model";
+import CarBookingsTable, { CarBooking } from "../models/carBookings.model";
+import CarsTable, { Car } from "../models/cars.model";
+import CarTypesTable from "../models/carTypes.model";
+import DriversTable, { Driver } from "../models/drivers.model";
 import { imageUrl } from "./images";
 import { pickText, requestLanguage } from "./locale";
-import { toRefundView } from "./payments";
+import { findRefunds } from "./payments";
 import { addDays, cairoTime, todayInCairo } from "./pricing";
 
 const photos = (req: Request, car: Car) =>
@@ -16,14 +18,14 @@ const photos = (req: Request, car: Car) =>
 const cover = (req: Request, car?: Car) =>
   car?.photoIds[0] ? imageUrl(req, car.photoIds[0]) : null;
 
-const byId = <T extends { id?: string }>(items: T[]) =>
-  new Map(items.map((item) => [item.id!, item]));
+const byId = <T extends { _id: string }>(items: T[]) =>
+  new Map(items.map((item) => [item._id, item]));
 
 // What guests see: never the plate.
 export const toGuestCars = async (req: Request, cars: Car[]) => {
   const lang = requestLanguage(req);
   const types = byId(
-    await CarTypesModel.find({ _id: { $in: cars.map((c) => c.typeId) } }),
+    await find(CarTypesTable, { _id: cars.map((c) => c.typeId) }),
   );
   return cars.map((car) => ({
     _id: car._id,
@@ -32,7 +34,7 @@ export const toGuestCars = async (req: Request, cars: Car[]) => {
     color: pickText(car.color, lang),
     type: {
       _id: car.typeId,
-      name: pickText(types.get(String(car.typeId))?.name, lang),
+      name: pickText(types.get(car.typeId)?.name, lang),
     },
     modelYear: car.modelYear,
     seats: car.seats,
@@ -49,27 +51,22 @@ export const toGuestCars = async (req: Request, cars: Car[]) => {
 const thisMonth = () => {
   const first = `${todayInCairo().slice(0, 7)}-01`;
   const next = `${addDays(first, 31).slice(0, 7)}-01`;
-  return { $gte: cairoTime(first, "00:00"), $lt: cairoTime(next, "00:00") };
+  return { from: cairoTime(first, "00:00"), to: cairoTime(next, "00:00") };
 };
 
-const countThisMonth = async (field: "carId" | "driverId") => {
-  const counts = await CarBookingsModel.aggregate<{
-    _id: unknown;
-    count: number;
-  }>([
-    { $match: { status: "confirmed", pickUpAt: thisMonth() } },
-    { $group: { _id: `$${field}`, count: { $sum: 1 } } },
+const countThisMonth = (field: "carId" | "driverId") =>
+  countBy(CarBookingsTable, CarBookingsTable[field], [
+    { status: "confirmed" },
+    within(CarBookingsTable.pickUpAt, thisMonth()),
   ]);
-  return new Map(counts.map(({ _id, count }) => [String(_id), count]));
-};
 
 const onTheRoad = () => {
   const now = new Date();
-  return CarBookingsModel.find({
-    status: "confirmed",
-    pickUpAt: { $lte: now },
-    dropOffAt: { $gt: now },
-  });
+  return find(CarBookingsTable, [
+    { status: "confirmed" },
+    lte(CarBookingsTable.pickUpAt, now),
+    gt(CarBookingsTable.dropOffAt, now),
+  ]);
 };
 
 export const toStaffCars = async (req: Request, cars: Car[]) => {
@@ -77,12 +74,12 @@ export const toStaffCars = async (req: Request, cars: Car[]) => {
     countThisMonth("carId"),
     onTheRoad(),
   ]);
-  const out = new Set(current.map(({ carId }) => String(carId)));
+  const out = new Set(current.map(({ carId }) => carId));
   return cars.map((car) => ({
-    ...car.toObject(),
+    ...withoutEmpty(car),
     photos: photos(req, car),
-    withGuestNow: out.has(car.id),
-    bookingsThisMonth: counts.get(car.id) ?? 0,
+    withGuestNow: out.has(car._id),
+    bookingsThisMonth: counts.get(car._id) ?? 0,
   }));
 };
 
@@ -91,11 +88,11 @@ export const toStaffDrivers = async (drivers: Driver[]) => {
     countThisMonth("driverId"),
     onTheRoad(),
   ]);
-  const out = new Set(current.map(({ driverId }) => String(driverId)));
+  const out = new Set(current.map(({ driverId }) => driverId));
   return drivers.map((driver) => ({
-    ...driver.toObject(),
-    tripsThisMonth: counts.get(driver.id) ?? 0,
-    status: out.has(driver.id)
+    ...withoutEmpty(driver),
+    tripsThisMonth: counts.get(driver._id) ?? 0,
+    status: out.has(driver._id)
       ? "on_trip"
       : driver.active
         ? "available"
@@ -113,7 +110,12 @@ const stage = (booking: CarBooking) => {
   return booking.pickUpAt <= now ? "in_progress" : "confirmed";
 };
 
-const summary = (req: Request, booking: CarBooking, car?: Car) => {
+const summary = (
+  req: Request,
+  booking: CarBooking,
+  { cars, refunds }: Awaited<ReturnType<typeof loadRelated>>,
+) => {
+  const car = cars.get(booking.carId);
   const lang = requestLanguage(req);
   return {
     _id: booking._id,
@@ -140,7 +142,7 @@ const summary = (req: Request, booking: CarBooking, car?: Car) => {
     amountPaid: booking.amountPaid,
     paymentMethod: booking.paymentMethod ?? null,
     payUntil: booking.holdExpiresAt ?? null,
-    refunds: booking.refunds.map(toRefundView),
+    refunds: refunds(booking._id),
     cancelledAt: booking.cancelledAt ?? null,
     cancellationFee: booking.cancellationFee ?? null,
   };
@@ -158,18 +160,19 @@ const cancelRequestView = ({ cancelRequest }: CarBooking) =>
     : null;
 
 const loadRelated = async (bookings: CarBooking[]) => {
-  const [cars, drivers] = await Promise.all([
-    CarsModel.find({ _id: { $in: bookings.map((b) => b.carId) } }),
-    DriversModel.find({ _id: { $in: bookings.map((b) => b.driverId) } }),
+  const [cars, drivers, refunds] = await Promise.all([
+    find(CarsTable, { _id: bookings.map((b) => b.carId) }),
+    find(DriversTable, { _id: filled(bookings.map((b) => b.driverId)) }),
+    findRefunds(bookings.map((b) => b._id)),
   ]);
-  return { cars: byId(cars), drivers: byId(drivers) };
+  return { cars: byId(cars), drivers: byId(drivers), refunds };
 };
 
 export const toGuestCarBookings = async (
   req: Request,
   bookings: CarBooking[],
 ) => {
-  const { cars, drivers } = await loadRelated(bookings);
+  const related = await loadRelated(bookings);
   const { driverDetailsHours } = await getRules();
   const now = new Date();
   return bookings.map((booking) => {
@@ -179,9 +182,9 @@ export const toGuestCarBookings = async (
     const visible =
       booking.status === "confirmed" &&
       (!!booking.detailsSentAt || (!!automatic && automatic <= now));
-    const driver = visible ? drivers.get(String(booking.driverId)) : null;
+    const driver = visible ? related.drivers.get(booking.driverId ?? "") : null;
     return {
-      ...summary(req, booking, cars.get(String(booking.carId))),
+      ...summary(req, booking, related),
       apartmentBookingId: booking.apartmentBookingId ?? null,
       cancelRequest: cancelRequestView(booking),
       detailsAvailableAt: booking.detailsSentAt ?? automatic,
@@ -201,17 +204,17 @@ export const toStaffCarBookings = async (
   req: Request,
   bookings: CarBooking[],
 ) => {
-  const [{ cars, drivers }, linked] = await Promise.all([
+  const [related, linked] = await Promise.all([
     loadRelated(bookings),
-    BookingsModel.find({
-      _id: { $in: bookings.map((b) => b.apartmentBookingId) },
+    find(BookingsTable, {
+      _id: filled(bookings.map((b) => b.apartmentBookingId)),
     }),
   ]);
   const apartmentBookings = byId(linked);
   return bookings.map((booking) => {
-    const driver = drivers.get(String(booking.driverId));
+    const driver = related.drivers.get(booking.driverId ?? "");
     return {
-      ...summary(req, booking, cars.get(String(booking.carId))),
+      ...summary(req, booking, related),
       stage: stage(booking),
       source: booking.source,
       guestId: booking.guestId ?? null,
@@ -221,8 +224,7 @@ export const toStaffCarBookings = async (
       apartmentBooking: booking.apartmentBookingId
         ? {
             _id: booking.apartmentBookingId,
-            number: apartmentBookings.get(String(booking.apartmentBookingId))
-              ?.number,
+            number: apartmentBookings.get(booking.apartmentBookingId)?.number,
           }
         : null,
       driver: driver

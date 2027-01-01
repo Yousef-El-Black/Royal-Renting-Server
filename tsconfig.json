@@ -1,5 +1,5 @@
 {
-  "exclude": ["test", "node_modules", "dist", "vitest.config.mts"],
+  "exclude": ["test", "node_modules", "dist", "vitest.config.mts", "drizzle.config.ts"],
   "compilerOptions": {
     /* Visit https://aka.ms/tsconfig to read more about this file */
     /* Projects */

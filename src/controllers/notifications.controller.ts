@@ -1,6 +1,8 @@
+import { desc } from "drizzle-orm";
 import { Request, Response } from "express";
 import { z } from "zod";
-import NotificationsModel from "../models/notifications.model";
+import { count, find, pageOf, update } from "../db/queries";
+import NotificationsTable from "../models/notifications.model";
 import { objectId } from "../utils/objectId";
 
 const PAGE_SIZE = 20;
@@ -17,12 +19,12 @@ export const getMyNotificationsController = async (
   const { page } = getMyNotificationsQuery.parse(req.query);
   const mine = { guestId: req.guest!._id, inApp: true };
   const [unread, total, notifications] = await Promise.all([
-    NotificationsModel.countDocuments({ ...mine, readAt: null }),
-    NotificationsModel.countDocuments(mine),
-    NotificationsModel.find(mine)
-      .sort({ _id: -1 })
-      .skip((page - 1) * PAGE_SIZE)
-      .limit(PAGE_SIZE),
+    count(NotificationsTable, { ...mine, readAt: null }),
+    count(NotificationsTable, mine),
+    find(NotificationsTable, mine, {
+      orderBy: [desc(NotificationsTable._id)],
+      ...pageOf(page, PAGE_SIZE),
+    }),
   ]);
   res.json({
     unread,
@@ -34,7 +36,7 @@ export const getMyNotificationsController = async (
       key: item.key,
       title: item.title,
       body: item.body,
-      opens: { screen: item.opens?.screen, id: item.opens?.id ?? null },
+      opens: { screen: item.opens.screen, id: item.opens.id ?? null },
       read: Boolean(item.readAt),
       createdAt: item.createdAt,
     })),
@@ -51,13 +53,10 @@ export const readNotificationsController = async (
   res: Response,
 ) => {
   const { ids } = readNotificationsBody.parse(req.body ?? {});
-  await NotificationsModel.updateMany(
-    {
-      guestId: req.guest!._id,
-      readAt: null,
-      ...(ids && { _id: { $in: ids } }),
-    },
-    { $set: { readAt: new Date() } },
+  await update(
+    NotificationsTable,
+    { guestId: req.guest!._id, readAt: null, ...(ids && { _id: ids }) },
+    { readAt: new Date() },
   );
   res.json({ message: "Marked as read" });
 };

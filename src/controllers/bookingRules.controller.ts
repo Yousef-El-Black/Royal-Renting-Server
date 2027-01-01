@@ -1,16 +1,18 @@
+import { desc } from "drizzle-orm";
 import { Request, Response } from "express";
 import { z } from "zod";
-import ApartmentsModel from "../models/apartments.model";
-import BookingRulesModel, {
+import { count, create, find, pageOf, upsert } from "../db/queries";
+import ApartmentsTable from "../models/apartments.model";
+import BookingRulesTable, {
   ON_REQUEST,
   getRules,
 } from "../models/bookingRules.model";
-import RuleChangesModel from "../models/ruleChanges.model";
+import RuleChangesTable from "../models/ruleChanges.model";
 import { time } from "../utils/apartmentInput";
 import { HttpError } from "../utils/httpError";
 import { pickDetail, requestLanguage } from "../utils/locale";
 
-const count = (min: number, max: number) => z.number().int().min(min).max(max);
+const whole = (min: number, max: number) => z.number().int().min(min).max(max);
 
 export const rulesBody = z
   .object({
@@ -18,40 +20,40 @@ export const rulesBody = z
     checkOutTime: time,
     earlyCheckIn: z.enum(ON_REQUEST),
     lateCheckOut: z.enum(ON_REQUEST),
-    guideHoursBefore: count(0, 168),
-    minStay: count(1, 365),
-    maxStay: count(1, 365),
-    maxDaysAhead: count(1, 730),
-    paymentMinutes: count(5, 7 * 24 * 60),
-    serviceFee: count(0, 1_000_000),
-    freeCancelHours: count(0, 720),
-    lateCancelNights: count(0, 365),
+    guideHoursBefore: whole(0, 168),
+    minStay: whole(1, 365),
+    maxStay: whole(1, 365),
+    maxDaysAhead: whole(1, 730),
+    paymentMinutes: whole(5, 7 * 24 * 60),
+    serviceFee: whole(0, 1_000_000),
+    freeCancelHours: whole(0, 720),
+    lateCancelNights: whole(0, 365),
     autoRefund: z.boolean(),
-    refundDaysFrom: count(0, 60),
-    refundDaysTo: count(1, 60),
-    changeHours: count(0, 720),
+    refundDaysFrom: whole(0, 60),
+    refundDaysTo: whole(1, 60),
+    changeHours: whole(0, 720),
     extendUntilTime: time,
     autoApproveExtensions: z.boolean(),
     requireId: z.boolean(),
-    idReviewHours: count(1, 72),
+    idReviewHours: whole(1, 72),
     supportFrom: time,
     supportTo: time,
     autoPublishReviews: z.boolean(),
-    arrivalReminderHours: z.array(count(1, 168)).max(5),
+    arrivalReminderHours: z.array(whole(1, 168)).max(5),
     checkoutReminderTime: time,
-    reviewRequestDays: count(0, 30),
-    carMinDays: count(1, 365),
+    reviewRequestDays: whole(0, 30),
+    carMinDays: whole(1, 365),
     carHoursFrom: time,
     carHoursTo: time,
-    airportFee: count(0, 1_000_000),
-    driverDetailsHours: count(0, 168),
-    carFreeCancelHours: count(0, 720),
-    carLateCancelDays: count(0, 365),
+    airportFee: whole(0, 1_000_000),
+    driverDetailsHours: whole(0, 168),
+    carFreeCancelHours: whole(0, 720),
+    carLateCancelDays: whole(0, 365),
   })
   .partial();
 
 const toResponse = (rules: Awaited<ReturnType<typeof getRules>>) => {
-  const { _id, __v, createdAt, updatedAt, ...values } = rules.toObject();
+  const { _id, createdAt, updatedAt, ...values } = rules;
   return values;
 };
 
@@ -78,19 +80,15 @@ export const updateRulesController = async (req: Request, res: Response) => {
   const changes = Object.entries(input)
     .filter(([rule, to]) => JSON.stringify(old[rule]) !== JSON.stringify(to))
     .map(([rule, to]) => ({ rule, from: old[rule], to }));
-  const rules = await BookingRulesModel.findByIdAndUpdate(
-    "rules",
-    { $set: input },
-    { upsert: true, returnDocument: "after", setDefaultsOnInsert: true },
-  );
+  await upsert(BookingRulesTable, { _id: "rules", ...input }, input);
   if (changes.length) {
-    await RuleChangesModel.create({
+    await create(RuleChangesTable, {
       at: new Date(),
       staffName: req.staff!.name,
       changes,
     });
   }
-  res.json(toResponse(rules));
+  res.json(toResponse(await getRules()));
 };
 
 const PAGE_SIZE = 20;
@@ -103,11 +101,12 @@ export const getRuleChangesQuery = z.object({
 export const getRuleChangesController = async (req: Request, res: Response) => {
   const { page } = getRuleChangesQuery.parse(req.query);
   const [changes, total] = await Promise.all([
-    RuleChangesModel.find()
-      .sort({ _id: -1 })
-      .skip((page - 1) * PAGE_SIZE)
-      .limit(PAGE_SIZE),
-    RuleChangesModel.countDocuments(),
+    find(
+      RuleChangesTable,
+      {},
+      { orderBy: [desc(RuleChangesTable._id)], ...pageOf(page, PAGE_SIZE) },
+    ),
+    count(RuleChangesTable),
   ]);
   res.json({ total, page, pages: Math.ceil(total / PAGE_SIZE), changes });
 };
@@ -116,7 +115,11 @@ export const getRuleChangesController = async (req: Request, res: Response) => {
 export const getExceptionsController = async (req: Request, res: Response) => {
   const language = requestLanguage(req);
   const [apartments, rules] = await Promise.all([
-    ApartmentsModel.find().sort({ sortOrder: 1, _id: 1 }),
+    find(
+      ApartmentsTable,
+      {},
+      { orderBy: [ApartmentsTable.sortOrder, ApartmentsTable._id] },
+    ),
     getRules(),
   ]);
   const list = apartments.map((apartment) => {

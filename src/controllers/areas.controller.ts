@@ -1,7 +1,16 @@
 import { Request, Response } from "express";
 import { z } from "zod";
-import ApartmentsModel from "../models/apartments.model";
-import AreasModel from "../models/areas.model";
+import {
+  change,
+  count,
+  countBy,
+  create,
+  exists,
+  find,
+  remove,
+} from "../db/queries";
+import ApartmentsTable from "../models/apartments.model";
+import AreasTable from "../models/areas.model";
 import { HttpError } from "../utils/httpError";
 import { localText, pickText, requestLanguage } from "../utils/locale";
 import { objectId } from "../utils/objectId";
@@ -13,13 +22,7 @@ export const areaBody = z.object({
   sortOrder: z.number().int().min(0).optional(),
 });
 
-const countByArea = async (filter: object) => {
-  const counts = await ApartmentsModel.aggregate<{
-    _id: unknown;
-    count: number;
-  }>([{ $match: filter }, { $group: { _id: "$areaId", count: { $sum: 1 } } }]);
-  return new Map(counts.map(({ _id, count }) => [String(_id), count]));
-};
+const ORDER = { orderBy: [AreasTable.sortOrder, AreasTable._id] };
 
 const findId = (req: Request) => {
   const id = objectId.safeParse(req.params.id);
@@ -31,15 +34,15 @@ const findId = (req: Request) => {
 export const getAreasController = async (req: Request, res: Response) => {
   const lang = requestLanguage(req);
   const [areas, counts] = await Promise.all([
-    AreasModel.find({ visible: true }).sort({ sortOrder: 1, _id: 1 }),
-    countByArea({ visible: { $ne: false } }),
+    find(AreasTable, { visible: true }, ORDER),
+    countBy(ApartmentsTable, ApartmentsTable.areaId, { visible: true }),
   ]);
   res.json(
     areas.map((area) => ({
       _id: area._id,
       name: pickText(area.name, lang),
       city: pickText(area.city, lang),
-      apartmentCount: counts.get(area.id) ?? 0,
+      apartmentCount: counts.get(area._id) ?? 0,
     })),
   );
 };
@@ -47,13 +50,13 @@ export const getAreasController = async (req: Request, res: Response) => {
 // Get Areas for the Dashboard Controller
 export const manageAreasController = async (_req: Request, res: Response) => {
   const [areas, counts] = await Promise.all([
-    AreasModel.find().sort({ sortOrder: 1, _id: 1 }),
-    countByArea({}),
+    find(AreasTable, {}, ORDER),
+    countBy(ApartmentsTable, ApartmentsTable.areaId),
   ]);
   res.json(
     areas.map((area) => ({
-      ...area.toObject(),
-      apartmentCount: counts.get(area.id) ?? 0,
+      ...area,
+      apartmentCount: counts.get(area._id) ?? 0,
     })),
   );
 };
@@ -61,16 +64,16 @@ export const manageAreasController = async (_req: Request, res: Response) => {
 // Create Area Controller
 export const createAreaController = async (req: Request, res: Response) => {
   const input = areaBody.parse(req.body);
-  const sortOrder = await AreasModel.countDocuments();
-  res.status(201).json(await AreasModel.create({ sortOrder, ...input }));
+  const sortOrder = await count(AreasTable);
+  res.status(201).json(await create(AreasTable, { sortOrder, ...input }));
 };
 
 // Update Area Controller
 export const updateAreaController = async (req: Request, res: Response) => {
-  const area = await AreasModel.findByIdAndUpdate(
-    findId(req),
-    { $set: areaBody.partial().parse(req.body) },
-    { returnDocument: "after" },
+  const area = await change(
+    AreasTable,
+    { _id: findId(req) },
+    areaBody.partial().parse(req.body),
   );
   if (!area) throw new HttpError(404, "Area not found");
   res.json(area);
@@ -79,10 +82,10 @@ export const updateAreaController = async (req: Request, res: Response) => {
 // Delete Area Controller
 export const deleteAreaController = async (req: Request, res: Response) => {
   const id = findId(req);
-  if (await ApartmentsModel.exists({ areaId: id })) {
+  if (await exists(ApartmentsTable, { areaId: id })) {
     throw new HttpError(409, "Move this area's apartments first, or hide it");
   }
-  if (!(await AreasModel.findByIdAndDelete(id))) {
+  if (!(await remove(AreasTable, { _id: id }))) {
     throw new HttpError(404, "Area not found");
   }
   res.json({ message: "Area deleted successfully" });

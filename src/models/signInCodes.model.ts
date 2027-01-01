@@ -1,15 +1,20 @@
-import { Schema, model } from "mongoose";
+import { index, int, mysqlTable } from "drizzle-orm/mysql-core";
+import { exactText, moment } from "../db/columns";
 
-// One document per account, so the resend and daily limits can be enforced
-// atomically by the unique index on "key".
-const SignInCodesSchema = new Schema({
-  key: { type: String, required: true, unique: true },
-  codeHash: { type: String, required: true },
-  expiresAt: { type: Date, required: true },
-  attempts: { type: Number, default: 0 },
-  lastSentAt: { type: Date, required: true },
-  sentCount: { type: Number, default: 0 },
-  windowStartedAt: { type: Date, required: true, expires: "24h" },
-});
+// One row per account, which is locked to enforce the resend and daily limits.
+const SignInCodesTable = mysqlTable(
+  "sign_in_codes",
+  {
+    // Such as "guest:name@email.com".
+    _id: exactText("id", { length: 262 }).primaryKey(),
+    codeHash: exactText({ length: 64 }).notNull(),
+    expiresAt: moment().notNull(),
+    attempts: int().notNull().default(0),
+    lastSentAt: moment().notNull(),
+    sentCount: int().notNull().default(0),
+    windowStartedAt: moment().notNull(),
+  },
+  (table) => [index("sign_in_codes_window").on(table.windowStartedAt)],
+);
 
-export default model("SignInCodes", SignInCodesSchema);
+export default SignInCodesTable;

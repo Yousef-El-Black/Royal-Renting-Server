@@ -1,7 +1,13 @@
+import { and, asc, desc, eq, gt, inArray, lte, sql } from "drizzle-orm";
 import { Request, Response } from "express";
 import { z } from "zod";
-import CarBookingsModel, { CarBooking } from "../models/carBookings.model";
-import CarsModel from "../models/cars.model";
+import { change, count, find, findOne } from "../db/queries";
+import { activity } from "../models/bookings.model";
+import CarBookingsTable, {
+  CANCEL_PENDING,
+  CarBooking,
+} from "../models/carBookings.model";
+import CarsTable from "../models/cars.model";
 import {
   cancelCarBooking,
   carCancellationTerms,
@@ -23,7 +29,10 @@ const findMine = async (req: Request) => {
   await expireUnpaidCars();
   const id = objectId.safeParse(req.params.id);
   const booking = id.success
-    ? await CarBookingsModel.findOne({ _id: id.data, guestId: req.guest!._id })
+    ? await findOne(CarBookingsTable, {
+        _id: id.data,
+        guestId: req.guest!._id,
+      })
     : null;
   if (!booking) throw new HttpError(404, "Booking not found");
   return booking;
@@ -48,14 +57,14 @@ export const createCarBookingController = async (
     throw new HttpError(400, "Self-drive needs a valid driving licence");
   }
   await expireUnpaidCars();
-  const unpaid = await CarBookingsModel.countDocuments({
+  const unpaid = await count(CarBookingsTable, {
     guestId: guest._id,
     status: "awaiting_payment",
   });
   if (unpaid >= MAX_UNPAID_BOOKINGS) {
     throw new HttpError(409, "Pay for or cancel your other bookings first");
   }
-  const car = await CarsModel.findOne({ _id: carId, visible: true });
+  const car = await findOne(CarsTable, { _id: carId, visible: true });
   if (!car) throw new HttpError(404, "Car not found");
   const booking = await createCarBooking(
     car,
@@ -84,19 +93,26 @@ export const getMyCarBookingsController = async (
   await expireUnpaidCars();
   const now = new Date();
   const filters = {
-    upcoming: {
-      status: {
-        $in: ["awaiting_payment", "confirmed"] as CarBooking["status"][],
-      },
-      dropOffAt: { $gt: now },
-    },
-    past: { status: "confirmed" as const, dropOffAt: { $lte: now } },
-    cancelled: { status: "cancelled" as const },
+    upcoming: and(
+      inArray(CarBookingsTable.status, ["awaiting_payment", "confirmed"]),
+      gt(CarBookingsTable.dropOffAt, now),
+    ),
+    past: and(
+      eq(CarBookingsTable.status, "confirmed"),
+      lte(CarBookingsTable.dropOffAt, now),
+    ),
+    cancelled: eq(CarBookingsTable.status, "cancelled"),
   };
-  const bookings = await CarBookingsModel.find({
-    guestId: req.guest!._id,
-    ...filters[tab],
-  }).sort({ pickUpAt: tab === "upcoming" ? 1 : -1, _id: 1 });
+  const bookings = await find(
+    CarBookingsTable,
+    [{ guestId: req.guest!._id }, filters[tab]],
+    {
+      orderBy: [
+        (tab === "upcoming" ? asc : desc)(CarBookingsTable.pickUpAt),
+        asc(CarBookingsTable._id),
+      ],
+    },
+  );
   res.json(await toGuestCarBookings(req, bookings));
 };
 
@@ -153,24 +169,22 @@ export const cancelMyCarBookingController = async (
       booking: await toResponse(req, cancelled),
     });
   }
-  const requested = await CarBookingsModel.findOneAndUpdate(
-    {
-      _id: booking._id,
-      status: "confirmed",
-      "cancelRequest.status": { $ne: "pending" },
-    },
-    {
-      $set: {
-        cancelRequest: {
-          status: "pending",
-          reason,
-          fee: terms.cancellationFee,
-          requestedAt: new Date(),
-        },
+  const requested = await change(
+    CarBookingsTable,
+    [
+      { _id: booking._id, status: "confirmed" },
+      // Also true without any request, where "not" alone would give nothing.
+      sql`not coalesce(${CANCEL_PENDING}, false)`,
+    ],
+    (current) => ({
+      cancelRequest: {
+        status: "pending" as const,
+        reason,
+        fee: terms.cancellationFee,
+        requestedAt: new Date().toISOString(),
       },
-      $push: { activity: { type: "cancel_requested", at: new Date() } },
-    },
-    { returnDocument: "after" },
+      activity: [...current.activity, activity("cancel_requested")],
+    }),
   );
   if (!requested) {
     throw new HttpError(409, "You have already asked to cancel this booking");

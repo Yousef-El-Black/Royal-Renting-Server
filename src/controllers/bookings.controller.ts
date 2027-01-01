@@ -1,8 +1,10 @@
+import { and, asc, desc, eq, gte, inArray, lt } from "drizzle-orm";
 import { Request, Response } from "express";
 import { z } from "zod";
-import ApartmentsModel from "../models/apartments.model";
+import { change, count, find, findById, findOne, update } from "../db/queries";
+import ApartmentsTable from "../models/apartments.model";
 import { getRules } from "../models/bookingRules.model";
-import BookingsModel, { Booking } from "../models/bookings.model";
+import BookingsTable, { Booking, activity } from "../models/bookings.model";
 import { day } from "../utils/apartmentInput";
 import {
   approveChange,
@@ -47,7 +49,7 @@ const findMine = async (req: Request) => {
   await expireUnpaid();
   const id = objectId.safeParse(req.params.id);
   const booking = id.success
-    ? await BookingsModel.findOne({ _id: id.data, guestId: req.guest!._id })
+    ? await findOne(BookingsTable, { _id: id.data, guestId: req.guest!._id })
     : null;
   if (!booking) throw new HttpError(404, "Booking not found");
   return booking;
@@ -68,7 +70,7 @@ export const createBookingController = async (req: Request, res: Response) => {
     throw new HttpError(409, "Complete your profile before booking");
   }
   await expireUnpaid();
-  const unpaid = await BookingsModel.countDocuments({
+  const unpaid = await count(BookingsTable, {
     guestId: guest._id,
     status: "awaiting_payment",
   });
@@ -76,9 +78,9 @@ export const createBookingController = async (req: Request, res: Response) => {
     throw new HttpError(409, "Pay for or cancel your other bookings first");
   }
   const { apartmentId, ...stay } = input;
-  const apartment = await ApartmentsModel.findOne({
+  const apartment = await findOne(ApartmentsTable, {
     _id: apartmentId,
-    visible: { $ne: false },
+    visible: true,
   });
   if (!apartment) throw new HttpError(404, "Apartment not found");
   const booking = await createBooking(
@@ -105,17 +107,26 @@ export const getMyBookingsController = async (req: Request, res: Response) => {
   await expireUnpaid();
   const today = todayInCairo();
   const filters = {
-    upcoming: {
-      status: { $in: ["awaiting_payment", "confirmed"] as Booking["status"][] },
-      checkOut: { $gte: today },
-    },
-    past: { status: "confirmed" as const, checkOut: { $lt: today } },
-    cancelled: { status: "cancelled" as const },
+    upcoming: and(
+      inArray(BookingsTable.status, ["awaiting_payment", "confirmed"]),
+      gte(BookingsTable.checkOut, today),
+    ),
+    past: and(
+      eq(BookingsTable.status, "confirmed"),
+      lt(BookingsTable.checkOut, today),
+    ),
+    cancelled: eq(BookingsTable.status, "cancelled"),
   };
-  const bookings = await BookingsModel.find({
-    guestId: req.guest!._id,
-    ...filters[tab],
-  }).sort({ checkIn: tab === "upcoming" ? 1 : -1, _id: 1 });
+  const bookings = await find(
+    BookingsTable,
+    [{ guestId: req.guest!._id }, filters[tab]],
+    {
+      orderBy: [
+        (tab === "upcoming" ? asc : desc)(BookingsTable.checkIn),
+        asc(BookingsTable._id),
+      ],
+    },
+  );
   res.json(await toBookingList(req, bookings));
 };
 
@@ -127,7 +138,7 @@ export const getMyBookingController = async (req: Request, res: Response) => {
 // Get Check-in Guide Controller
 export const getGuideController = async (req: Request, res: Response) => {
   const booking = await findMine(req);
-  const apartment = await ApartmentsModel.findById(booking.apartmentId);
+  const apartment = await findById(ApartmentsTable, booking.apartmentId);
   if (
     booking.status !== "confirmed" ||
     !apartment ||
@@ -149,9 +160,10 @@ export const getGuideController = async (req: Request, res: Response) => {
       idRequired: true,
     });
   }
-  await BookingsModel.updateOne(
+  await update(
+    BookingsTable,
     { _id: booking._id },
-    { $set: { guideOpenedAt: new Date() } },
+    { guideOpenedAt: new Date() },
   );
   const lang = requestLanguage(req);
   const text = pickDetail(apartment.details, lang);
@@ -260,15 +272,12 @@ export const updateMyGuestsController = async (req: Request, res: Response) => {
   ) {
     throw new HttpError(409, "This booking can't be changed");
   }
-  const apartment = await ApartmentsModel.findById(booking.apartmentId);
+  const apartment = await findById(ApartmentsTable, booking.apartmentId);
   if (!apartment) throw new HttpError(404, "Apartment not found");
   checkGuests(apartment, input.adults + input.children);
-  await BookingsModel.updateOne(
-    { _id: booking._id },
-    {
-      $set: input,
-      $push: { activity: { type: "guests_changed", at: new Date() } },
-    },
-  );
+  await change(BookingsTable, { _id: booking._id }, (current) => ({
+    ...input,
+    activity: [...current.activity, activity("guests_changed")],
+  }));
   res.json(await toGuestBooking(req, await findMine(req)));
 };

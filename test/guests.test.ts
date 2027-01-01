@@ -1,19 +1,27 @@
-import { MongoMemoryServer } from "mongodb-memory-server";
-import mongoose from "mongoose";
 import sharp from "sharp";
 import request from "supertest";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  count,
+  create,
+  find,
+  findOne,
+  remove,
+  update,
+} from "../src/db/queries";
 import app from "../src/app";
-import ApartmentsModel from "../src/models/apartments.model";
-import BookingsModel from "../src/models/bookings.model";
-import GuestsModel from "../src/models/guests.model";
-import IdDocumentsModel from "../src/models/idDocuments.model";
-import ReviewsModel from "../src/models/reviews.model";
-import StaffModel from "../src/models/staff.model";
+import ApartmentsTable from "../src/models/apartments.model";
+import BookingsTable from "../src/models/bookings.model";
+import GuestsTable from "../src/models/guests.model";
+import IdDocumentsTable, {
+  IdPhotosTable,
+} from "../src/models/idDocuments.model";
+import ReviewsTable from "../src/models/reviews.model";
+import StaffTable from "../src/models/staff.model";
 import { addDays, todayInCairo } from "../src/utils/pricing";
 import { startSession } from "../src/utils/sessions";
+import { clearTables } from "./helpers";
 
-let mongo: MongoMemoryServer;
 let apartmentId: string;
 let photo: Buffer;
 const ids: Record<string, string> = {};
@@ -38,7 +46,7 @@ const del = call("delete");
 let nextNumber = 1;
 const stay = async (from: number, to: number, as = "ahmed", extra = {}) =>
   (
-    await BookingsModel.create({
+    await create(BookingsTable, {
       number: `RR-${nextNumber++}`,
       source: "app",
       guestId: ids[as],
@@ -60,7 +68,7 @@ const stay = async (from: number, to: number, as = "ahmed", extra = {}) =>
       status: "confirmed",
       ...extra,
     })
-  ).id as string;
+  )._id as string;
 const rate = async (rating: number, as = "ahmed", extra = {}) => {
   const id = await stay(-5, -3, as);
   return post(as, `/bookings/${id}/review`, { rating, ...extra });
@@ -71,9 +79,6 @@ const uploadId = (as = "ahmed", type = "passport") =>
   post(as, "/guests/me/id").field("type", type).attach("front", photo, "a.png");
 
 beforeAll(async () => {
-  mongo = await MongoMemoryServer.create();
-  await mongoose.connect(mongo.getUri());
-  await Promise.all(Object.values(mongoose.models).map((m) => m.init()));
   photo = await sharp({
     create: { width: 40, height: 30, channels: 3, background: "#ddd" },
   })
@@ -81,22 +86,15 @@ beforeAll(async () => {
     .toBuffer();
 });
 
-afterAll(async () => {
-  await mongoose.disconnect();
-  await mongo?.stop();
-});
-
 beforeEach(async () => {
-  await Promise.all(
-    Object.values(mongoose.models).map((m) => m.deleteMany({})),
-  );
+  await clearTables();
   for (const name of ["ahmed", "mona"]) {
-    const guest = await GuestsModel.create({
+    const guest = await create(GuestsTable, {
       email: `${name}@example.com`,
       fullName: name === "ahmed" ? "Ahmed Hussein" : "Mona Samir",
       phone: "01000000000",
     });
-    ids[name] = guest.id;
+    ids[name] = guest._id;
     tokens[name] = (await startSession("guest", guest._id, 600)).accessToken;
   }
   for (const [name, role] of [
@@ -105,7 +103,7 @@ beforeEach(async () => {
     ["accountant", "accountant"],
     ["content", "content_manager"],
   ]) {
-    const staff = await StaffModel.create({
+    const staff = await create(StaffTable, {
       name,
       email: `${name}@example.com`,
       role,
@@ -114,7 +112,7 @@ beforeEach(async () => {
     tokens[name] = (await startSession("staff", staff._id, 600)).accessToken;
   }
   apartmentId = (
-    await ApartmentsModel.create({
+    await create(ApartmentsTable, {
       longitude: 31.4,
       latitude: 30,
       area: 140,
@@ -124,7 +122,7 @@ beforeEach(async () => {
       price: 1000,
       details: [{ lang: "en", title: "Olive Suite", address: "Building 31" }],
     })
-  ).id;
+  )._id;
 });
 
 describe("Favorites", () => {
@@ -135,11 +133,11 @@ describe("Favorites", () => {
     expect(mine.body).toMatchObject([{ title: "Olive Suite" }]);
     expect(JSON.stringify(mine.body)).not.toContain("Building 31");
     expect((await get("mona", "/favorites")).body).toEqual([]);
-    await ApartmentsModel.updateOne({}, { visible: false });
+    await update(ApartmentsTable, {}, { visible: false });
     expect((await get("ahmed", "/favorites")).body).toEqual([]);
     expect((await put("mona", path)).status).toBe(404);
     await del("ahmed", path).expect(200);
-    await ApartmentsModel.updateOne({}, { visible: true });
+    await update(ApartmentsTable, {}, { visible: true });
     expect((await get("ahmed", "/favorites")).body).toEqual([]);
     expect((await request(app).get("/api/favorites")).status).toBe(401);
   });
@@ -194,14 +192,14 @@ describe("Reviews", () => {
 
   it("keeps the apartment's rating equal to its published reviews", async () => {
     for (const rating of [5, 4, 2]) await rate(rating);
-    const reviews = await ReviewsModel.find();
-    for (const review of reviews) await publish(review.id);
+    const reviews = await find(ReviewsTable);
+    for (const review of reviews) await publish(review._id);
     const rating = async () => {
-      const { ratingAverage, ratingCount } = (await ApartmentsModel.findOne())!;
+      const { ratingAverage, ratingCount } = (await findOne(ApartmentsTable))!;
       return [ratingAverage, ratingCount];
     };
     expect(await rating()).toEqual([3.7, 3]);
-    await patch("content", `/reviews/manage/${reviews[2].id}`, {
+    await patch("content", `/reviews/manage/${reviews[2]._id}`, {
       status: "hidden",
     });
     expect(await rating()).toEqual([4.5, 2]);
@@ -224,8 +222,8 @@ describe("ID documents", () => {
       "b.png",
     );
     expect(sent.body.status).toBe("pending");
-    const saved = (await IdDocumentsModel.findOne().select("+front"))!;
-    expect(saved.front.includes(Buffer.from("WEBP"))).toBe(false);
+    const saved = (await findOne(IdPhotosTable, { side: "front" }))!;
+    expect(saved.data.includes(Buffer.from("WEBP"))).toBe(false);
 
     const [document] = (await get("manager", "/id-documents")).body.documents;
     expect(document).toMatchObject({ guestName: "Ahmed Hussein" });
@@ -260,7 +258,7 @@ describe("ID documents", () => {
     });
     expect(accepted.body.status).toBe("accepted");
     expect((await uploadId()).status).toBe(409);
-    expect(await IdDocumentsModel.countDocuments()).toBe(1);
+    expect(await count(IdDocumentsTable)).toBe(1);
   });
 
   it("opens the check-in guide only after the ID is accepted", async () => {
@@ -270,9 +268,9 @@ describe("ID documents", () => {
     expect((await get("ahmed", `/bookings/${id}`)).body.idRequired).toBe(true);
     await uploadId();
     expect((await guide()).status).toBe(409);
-    await IdDocumentsModel.updateOne({}, { status: "accepted" });
+    await update(IdDocumentsTable, {}, { status: "accepted" });
     expect((await guide()).status).toBe(200);
-    await IdDocumentsModel.deleteMany({});
+    await remove(IdDocumentsTable, {});
     await put("admin", "/booking-rules", { requireId: false });
     expect((await guide()).status).toBe(200);
   });
@@ -315,7 +313,12 @@ describe("Guest accounts", () => {
     });
     const returning = await get("manager", "/guests/manage?tab=returning");
     expect(returning.body.guests).toMatchObject([
-      { fullName: "Ahmed Hussein", bookings: 2, totalPaid: 6000, idStatus: "pending" },
+      {
+        fullName: "Ahmed Hussein",
+        bookings: 2,
+        totalPaid: 6000,
+        idStatus: "pending",
+      },
     ]);
     const search = await get("manager", "/guests/manage?q=mona@");
     expect(search.body.total).toBe(1);
@@ -327,7 +330,9 @@ describe("Guest accounts", () => {
     await rate(4);
     await put("ahmed", `/favorites/${apartmentId}`);
     const path = `/guests/manage/${ids.ahmed}`;
-    const updated = await patch("manager", path, { notes: "Prefers high floors" });
+    const updated = await patch("manager", path, {
+      notes: "Prefers high floors",
+    });
     expect(updated.body).toMatchObject({
       notes: "Prefers high floors",
       stats: { nights: 5, averageStay: 2.5, averageRating: 4 },
@@ -343,21 +348,22 @@ describe("Guest accounts", () => {
   it("deletes the person but keeps the payments", async () => {
     const upcoming = await stay(5, 7);
     expect((await del("ahmed", "/guests/me")).status).toBe(409);
-    await BookingsModel.updateOne({ _id: upcoming }, { status: "cancelled" });
+    await update(BookingsTable, { _id: upcoming }, { status: "cancelled" });
     await rate(5);
-    await publish((await ReviewsModel.findOne())!.id);
+    await publish((await findOne(ReviewsTable))!._id);
     await uploadId();
     const deleted = await del("ahmed", "/guests/me", { reason: "other" });
     expect(deleted.status).toBe(200);
 
     expect((await get("ahmed", "/guests/me")).status).toBe(401);
-    expect(await IdDocumentsModel.countDocuments()).toBe(0);
-    expect(await ReviewsModel.countDocuments()).toBe(0);
-    expect((await ApartmentsModel.findOne())!.ratingCount).toBe(0);
-    const bookings = await BookingsModel.find();
+    expect(await count(IdDocumentsTable)).toBe(0);
+    expect(await count(IdPhotosTable)).toBe(0);
+    expect(await count(ReviewsTable)).toBe(0);
+    expect((await findOne(ApartmentsTable))!.ratingCount).toBe(0);
+    const bookings = await find(BookingsTable);
     expect(bookings).toHaveLength(2);
     bookings.forEach((booking) => {
-      expect(booking.guestId).toBeUndefined();
+      expect(booking.guestId).toBeNull();
       expect(booking.guestName).toBe("Deleted guest");
       expect(booking.amountPaid).toBe(2000);
     });
@@ -367,7 +373,9 @@ describe("Guest accounts", () => {
     const path = `/guests/manage/${ids.mona}`;
     const confirmed = { confirmName: "Mona Samir" };
     expect((await del("manager", path, confirmed)).status).toBe(403);
-    expect((await del("admin", path, { confirmName: "Mona" })).status).toBe(400);
+    expect((await del("admin", path, { confirmName: "Mona" })).status).toBe(
+      400,
+    );
     expect((await del("admin", path, confirmed)).status).toBe(200);
   });
 

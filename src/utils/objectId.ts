@@ -1,7 +1,8 @@
-import { Types } from "mongoose";
 import { z } from "zod";
 
-export const objectId = z
-  .string()
-  .regex(/^[0-9a-f]{24}$/i, "Invalid id")
-  .transform((value) => new Types.ObjectId(value));
+const ID = /^[0-9a-f]{24}$/i;
+
+export const isId = (value: unknown): value is string =>
+  typeof value === "string" && ID.test(value);
+
+export const objectId = z.string().regex(ID, "Invalid id").toLowerCase();

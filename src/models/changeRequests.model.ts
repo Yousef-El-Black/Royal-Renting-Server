@@ -1,50 +1,55 @@
-import { Schema, model, InferSchemaType, HydratedDocument } from "mongoose";
+import {
+  boolean,
+  index,
+  int,
+  mysqlTable,
+  uniqueIndex,
+  varchar,
+} from "drizzle-orm/mysql-core";
+import { idColumn, json, moment, primaryId, timestamps } from "../db/columns";
+import { PricedNight } from "./bookings.model";
 
-const ChangeRequestsSchema = new Schema(
+const ChangeRequestsTable = mysqlTable(
+  "change_requests",
   {
-    bookingId: {
-      type: Schema.Types.ObjectId,
-      ref: "Bookings",
-      required: true,
-    },
-    type: { type: String, enum: ["extend", "dates", "cancel"], required: true },
-    status: {
-      type: String,
+    _id: primaryId(),
+    bookingId: idColumn().notNull(),
+    type: varchar({
+      length: 10,
+      enum: ["extend", "dates", "cancel"],
+    }).notNull(),
+    status: varchar({
+      length: 20,
       // "awaiting_payment" is approved, until the guest pays the difference.
       enum: ["pending", "awaiting_payment", "applied", "declined", "expired"],
-      default: "pending",
-    },
-    // Present only while the request is open, so a booking has one at a time.
-    open: Boolean,
+    })
+      .notNull()
+      .default("pending"),
+    // True while the request is open and empty after it, never false. The
+    // unique index below ignores empty ones, so a booking has one at a time.
+    open: boolean(),
 
-    checkIn: String,
-    checkOut: String,
-    nights: [
-      {
-        _id: false,
-        date: { type: String, required: true },
-        price: { type: Number, required: true },
-      },
-    ],
+    checkIn: varchar({ length: 10 }),
+    checkOut: varchar({ length: 10 }),
+    nights: json<PricedNight[]>()
+      .notNull()
+      .$defaultFn(() => []),
     // What the guest pays, or gets back when negative.
-    difference: { type: Number, default: 0 },
+    difference: int().notNull().default(0),
 
-    reason: String,
-    declineReason: String,
-    decidedBy: String,
-    decidedAt: Date,
-    holdExpiresAt: Date,
+    reason: varchar({ length: 500 }),
+    declineReason: varchar({ length: 500 }),
+    decidedBy: varchar({ length: 100 }),
+    decidedAt: moment(),
+    holdExpiresAt: moment(),
+    ...timestamps(),
   },
-  { timestamps: true },
+  (table) => [
+    uniqueIndex("change_requests_open").on(table.bookingId, table.open),
+    index("change_requests_status").on(table.status),
+  ],
 );
 
-ChangeRequestsSchema.index(
-  { bookingId: 1 },
-  { unique: true, partialFilterExpression: { open: true } },
-);
+export type ChangeRequest = typeof ChangeRequestsTable.$inferSelect;
 
-export type ChangeRequest = HydratedDocument<
-  InferSchemaType<typeof ChangeRequestsSchema>
->;
-
-export default model("ChangeRequests", ChangeRequestsSchema);
+export default ChangeRequestsTable;

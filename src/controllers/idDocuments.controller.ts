@@ -1,11 +1,26 @@
 import { Request, Response } from "express";
-import { Types } from "mongoose";
+import { asc, desc, gte } from "drizzle-orm";
 import { z } from "zod";
-import BookingsModel from "../models/bookings.model";
-import GuestsModel from "../models/guests.model";
-import IdDocumentsModel, {
+import {
+  change,
+  count,
+  create,
+  find,
+  findById,
+  findOne,
+  lockOne,
+  pageOf,
+  remove,
+  transaction,
+  update,
+  upsert,
+} from "../db/queries";
+import BookingsTable from "../models/bookings.model";
+import GuestsTable from "../models/guests.model";
+import IdDocumentsTable, {
   ID_TYPES,
   IdDocument,
+  IdPhotosTable,
 } from "../models/idDocuments.model";
 import { canEncrypt, decrypt, encrypt } from "../utils/encryption";
 import { HttpError } from "../utils/httpError";
@@ -27,7 +42,7 @@ export const toIdStatus = (document: IdDocument | null) => ({
 // Get My ID Status Controller
 export const getMyIdController = async (req: Request, res: Response) => {
   res.json(
-    toIdStatus(await IdDocumentsModel.findOne({ guestId: req.guest!._id })),
+    toIdStatus(await findOne(IdDocumentsTable, { guestId: req.guest!._id })),
   );
 };
 
@@ -48,40 +63,45 @@ export const uploadMyIdController = async (req: Request, res: Response) => {
   }
   const guestId = req.guest!._id;
   const seal = async (file: Express.Multer.File) =>
-    encrypt(await toWebp(file.buffer), String(guestId));
-  const photos = {
-    front: await seal(front),
-    ...(type === "national_id" && { back: await seal(back) }),
+    encrypt(await toWebp(file.buffer), guestId);
+  const photos = [
+    { guestId, side: "front" as const, data: await seal(front) },
+    ...(type === "national_id"
+      ? [{ guestId, side: "back" as const, data: await seal(back) }]
+      : []),
+  ];
+  const document = {
+    type,
+    status: "pending" as const,
+    uploadedAt: new Date(),
+    declineReason: null,
+    decidedBy: null,
+    decidedAt: null,
   };
-  try {
-    // Matches nothing when the document was accepted, so the unique guest
-    // refuses a second one.
-    const document = await IdDocumentsModel.findOneAndUpdate(
-      { guestId, status: { $ne: "accepted" } },
-      {
-        $set: { type, ...photos, status: "pending", uploadedAt: new Date() },
-        $unset: {
-          declineReason: 1,
-          decidedBy: 1,
-          decidedAt: 1,
-          ...(type === "passport" && { back: 1 }),
-        },
-      },
-      { upsert: true, returnDocument: "after" },
-    );
-    res.status(201).json(toIdStatus(document));
-  } catch (err) {
-    if ((err as { code?: number }).code !== 11000) throw err;
-    throw new HttpError(409, "Your ID is already verified");
-  }
+  await transaction(async (tx) => {
+    await upsert(IdDocumentsTable, { guestId, ...document }, {}, tx);
+    const saved = await lockOne(tx, IdDocumentsTable, { guestId });
+    if (saved!.status === "accepted") {
+      throw new HttpError(409, "Your ID is already verified");
+    }
+    await update(IdDocumentsTable, { guestId }, document, tx);
+    await remove(IdPhotosTable, { guestId }, tx);
+    for (const photo of photos) await create(IdPhotosTable, photo, tx);
+  });
+  res
+    .status(201)
+    .json(toIdStatus(await findOne(IdDocumentsTable, { guestId })));
 };
 
-const nextStay = async (guestId: Types.ObjectId) => {
-  const booking = await BookingsModel.findOne({
-    guestId,
-    status: "confirmed",
-    checkOut: { $gte: todayInCairo() },
-  }).sort({ checkIn: 1 });
+const nextStay = async (guestId: string) => {
+  const booking = await findOne(
+    BookingsTable,
+    [
+      { guestId, status: "confirmed" },
+      gte(BookingsTable.checkOut, todayInCairo()),
+    ],
+    { orderBy: [asc(BookingsTable.checkIn)] },
+  );
   return booking
     ? {
         bookingId: booking._id,
@@ -94,7 +114,7 @@ const nextStay = async (guestId: Types.ObjectId) => {
 };
 
 const toStaffDocument = async (document: IdDocument) => {
-  const guest = await GuestsModel.findById(document.guestId);
+  const guest = await findById(GuestsTable, document.guestId);
   return {
     _id: document._id,
     guestId: document.guestId,
@@ -119,13 +139,19 @@ export const getIdDocumentsQuery = z.object({
 export const getIdDocumentsController = async (req: Request, res: Response) => {
   const { tab, page } = getIdDocumentsQuery.parse(req.query);
   const [pending, total, documents] = await Promise.all([
-    IdDocumentsModel.countDocuments({ status: "pending" }),
-    IdDocumentsModel.countDocuments({ status: tab }),
-    IdDocumentsModel.find({ status: tab })
-      // The one waiting longest comes first.
-      .sort({ uploadedAt: tab === "pending" ? 1 : -1 })
-      .skip((page - 1) * PAGE_SIZE)
-      .limit(PAGE_SIZE),
+    count(IdDocumentsTable, { status: "pending" }),
+    count(IdDocumentsTable, { status: tab }),
+    find(
+      IdDocumentsTable,
+      { status: tab },
+      {
+        // The one waiting longest comes first.
+        orderBy: [
+          (tab === "pending" ? asc : desc)(IdDocumentsTable.uploadedAt),
+        ],
+        ...pageOf(page, PAGE_SIZE),
+      },
+    ),
   ]);
   res.json({
     pending,
@@ -144,37 +170,40 @@ export const getIdPhotoParams = z.object({
 // Get ID Photo Controller
 export const getIdPhotoController = async (req: Request, res: Response) => {
   const { id, side } = getIdPhotoParams.parse(req.params);
-  const document = await IdDocumentsModel.findById(id).select(`+${side}`);
-  const photo = document?.[side];
-  if (!document || !photo) throw new HttpError(404, "Photo not found");
+  const document = await findById(IdDocumentsTable, id);
+  const photo =
+    document &&
+    (await findOne(IdPhotosTable, { guestId: document.guestId, side }));
+  if (!photo) throw new HttpError(404, "Photo not found");
   res
     .set({ "Content-Type": "image/webp", "Cache-Control": "no-store" })
-    .send(decrypt(photo, String(document.guestId)));
+    .send(decrypt(photo.data, photo.guestId));
 };
 
 export const decideBody = z.object({ uploadedAt: z.iso.datetime() });
 
-const decide = async (req: Request, change: Record<string, unknown>) => {
+const decide = async (
+  req: Request,
+  decision: Pick<IdDocument, "status"> & { declineReason?: string },
+) => {
   const id = objectId.safeParse(req.params.id);
   // The upload time makes sure that staff decide on the photos they saw.
   const { uploadedAt } = decideBody.parse(req.body);
   const document = id.success
-    ? await IdDocumentsModel.findOneAndUpdate(
+    ? await change(
+        IdDocumentsTable,
         { _id: id.data, status: "pending", uploadedAt: new Date(uploadedAt) },
         {
-          $set: {
-            ...change,
-            decidedBy: req.staff!.name,
-            decidedAt: new Date(),
-          },
+          ...decision,
+          decidedBy: req.staff!.name,
+          decidedAt: new Date(),
         },
-        { returnDocument: "after" },
       )
     : null;
   if (!document) {
     throw new HttpError(409, "This document has changed. Please open it again");
   }
-  const guest = await GuestsModel.findById(document.guestId);
+  const guest = await findById(GuestsTable, document.guestId);
   if (guest) {
     await notifyId(
       document.status === "accepted" ? "id_accepted" : "id_declined",
