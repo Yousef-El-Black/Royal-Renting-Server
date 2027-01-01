@@ -1,5 +1,5 @@
 import { updateTables } from "../db";
-import { importFromMongo } from "./mongoImport";
+import { deleteMongo } from "./mongoImport";
 
 const RETRY_MS = 5000;
 
@@ -13,7 +13,7 @@ export const connectDB = async (): Promise<void> => {
     setTimeout(connectDB, RETRY_MS);
     return;
   }
-  await importFromMongo().catch((err) =>
-    console.error("Failed to copy the old MongoDB data:", err),
+  await deleteMongo().catch((err) =>
+    console.error("Failed to delete the old MongoDB database:", err),
   );
 };
